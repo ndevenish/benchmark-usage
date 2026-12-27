@@ -262,7 +262,12 @@ class TestUsage(unittest.TestCase):
         )
         d = self.measure(self.file(rows), "--harness", "claude")
         self.assertEqual(d["headline"]["value"], 20)
-        self.assertIn("cost_state_differs", d["accounting"]["warnings"])
+        self.assertEqual(d["accounting"]["warnings"], ["cost_state_differs"])
+        self.assertEqual(d["accounting"]["status"], "partial")
+        self.assertEqual(d["cost"]["benchmark_estimate"], 0.0003705)
+        self.assertEqual(d["cost"]["partial_api_equivalent"], 0.0003705)
+        self.assertIsNone(d["cost"]["api_equivalent"])
+        self.assertFalse(d["cost"]["complete"])
         self.assertEqual(d["activity"]["context_compactions"], 1)
 
     def test_no_overwrite(self):

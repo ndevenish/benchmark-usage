@@ -36,8 +36,8 @@ export function formatUsage(data, downloadBytes) {
     ["Download", show(downloadBytes, " bytes")],
     ["Active time", show(timing.active_seconds, " s")],
     ["Generation", headline],
-    ["Est. API cost", usd == null ? "Unavailable" :
-      usd > 0 && usd < 0.01 ? "<$0.01" : "$" + usd.toFixed(2)]
+    ["Est. API cost", (usd == null ? "Unavailable" :
+      usd > 0 && usd < 0.01 ? "<$0.01" : "$" + usd.toFixed(2)) + (usd == null || cost.complete ? "" : " (partial)")]
   ];
   return { headline, metrics, details };
 }
