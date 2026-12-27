@@ -3,6 +3,11 @@ from .common import FIELDS, iso, timestamp
 from .pricing import price, uninterrupted
 
 
+# Session-wide checks that say nothing about the measured window. Reported as
+# warnings, but they do not make the accounting partial.
+ADVISORY = {"cost_state_differs", "child_cost_state_differs"}
+
+
 def union(spans):
     end = float("-inf")
     total = 0
@@ -240,7 +245,7 @@ def measure(name, sessions, a, table):
     includes = True if rows and all(e["includes"] for e in rows) else None
     if not includes:
         warn("reasoning_uncertain")
-    complete = not warnings and tokens["output_total"] is not None
+    complete = not warnings - ADVISORY and tokens["output_total"] is not None
     status = (
         "complete"
         if complete and tokens["input_total"] is not None
@@ -255,16 +260,9 @@ def measure(name, sessions, a, table):
         if a.model and e["model"] not in a.model:
             log.append(["model excluded", e["id"]])
     priced = bool(complete and None not in costs)
-    # A session-total mismatch cannot be placed inside the window. Every selected
-    # request is still priced, so estimate from those and keep the partial status.
-    estimable = priced or bool(
-        warnings == {"cost_state_differs"}
-        and tokens["output_total"] is not None
-        and None not in costs
-    )
     subtotal = sum(v for v in costs if v is not None)
-    benchmark, adjustment = uninterrupted(events, rows, subtotal, log) if estimable else (None, None)
-    if estimable and benchmark is None:
+    benchmark, adjustment = uninterrupted(events, rows, subtotal, log) if priced else (None, None)
+    if priced and benchmark is None:
         warn("continuation_pricing_uncertain")
     local = [e.get("local_cost") for e in rows]
     provider = [e.get("provider_cost") for e in rows]
@@ -330,7 +328,7 @@ def measure(name, sessions, a, table):
         tool_seconds=tooltime,
         external_wait_seconds=None,
     )
-    if not estimable:
+    if not priced:
         warn("pricing_incomplete")
     if active is None:
         warn("active_time_unavailable")
