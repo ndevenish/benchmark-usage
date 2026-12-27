@@ -308,6 +308,19 @@ class TestUsage(unittest.TestCase):
             result = self.measure(self.file(self.raw))
             self.assertEqual(result["cost"]["api_equivalent"], expected)
 
+    def test_claude_turn_duration_and_opus_cost(self):
+        rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+        rows.insert(3, dict(type="system", subtype="turn_duration",
+                            timestamp="2026-06-01T00:00:03Z"))
+        for row in rows:
+            row["timestamp"] = row["timestamp"].replace("06-01", "12-23")
+            if row["type"] == "assistant":
+                row["message"]["model"] = "claude-opus-5-6"
+        d = self.measure(self.file(rows), "--harness", "claude")
+        self.assertEqual(d["timing"]["active_seconds"], 3)
+        self.assertNotIn("active_time_unavailable", d["accounting"]["warnings"])
+        self.assertEqual(d["cost"]["api_equivalent"], .000484)
+
     def test_benchmark_cache_recovery(self):
         for prompt, compact, savings in [('continue', False, .00009),
                                           ('revise', False, 0), ('continue', True, 0)]:

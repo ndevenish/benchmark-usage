@@ -295,6 +295,9 @@ def measure(name, sessions, a, table):
         if e["kind"] == "end" and opened is not None and e["t"] is not None:
             spans.append((opened, e["t"]))
             opened = None
+        elif e["kind"] == "end" and spans and opened is None and e["t"] is not None:
+            # Claude Code logs turn_duration just after the end_turn response.
+            spans[-1] = (spans[-1][0], max(spans[-1][1], e["t"]))
     active = (
         union(spans)
         if valid
