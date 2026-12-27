@@ -14,7 +14,8 @@ def price(e, table, requests):
         r
         for r in table["rules"]
         if r["model"] == e["model"]
-        and r["provider"] == e["provider"]
+        # Reference rules stand in for models served locally, at a host's price.
+        and (r["provider"] == e["provider"] or (r.get("reference") and not e["provider"]))
         and r["tier"] == tier
         and r["from"] <= day
         and (not r.get("until") or day < r["until"])
@@ -68,6 +69,7 @@ def price(e, table, requests):
     if any(n and rate is None for n, rate in pairs):
         return
     e["pricing"] = [rule["source"], tier, pairs]
+    e["reference"] = bool(rule.get("reference"))
     return sum(Decimal(n) * Decimal(str(rate or 0)) for n, rate in pairs) / 1000000
 
 

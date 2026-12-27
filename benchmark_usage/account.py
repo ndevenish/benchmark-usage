@@ -3,9 +3,14 @@ from .common import FIELDS, iso, timestamp
 from .pricing import price, uninterrupted
 
 
-# Session-wide checks that say nothing about the measured window. Reported as
-# warnings, but they do not make the accounting partial.
-ADVISORY = {"cost_state_differs", "child_cost_state_differs"}
+# Session-wide checks that say nothing about the measured window, and notes on the
+# price used. Reported as warnings, but they do not make the accounting partial.
+ADVISORY = {
+    "cost_state_differs",
+    "child_cost_state_differs",
+    "reference_pricing",
+    "cache_reads_not_reported",
+}
 
 
 def union(spans):
@@ -19,8 +24,8 @@ def union(spans):
 
 def public(model):
     if isinstance(model, str) and re.fullmatch(
-        r"(?:gpt-[0-9]+(?:[.][0-9]+)?o?|o[134]|claude-(?:opus|sonnet|haiku)-[0-9]+(?:-[0-9]+)?|gemini-[0-9.]+|deepseek-[vr][0-9.]+|qwen[0-9.]+|kimi-k[0-9.]+|llama-[0-9.]+)"
-        r"(?:-(?:mini|nano|pro|codex|max|astra|flash|preview|latest|[0-9]{2,8})){0,5}",
+        r"(?:gpt-[0-9]+(?:[.][0-9]+)?o?|o[134]|claude-(?:opus|sonnet|haiku)-[0-9]+(?:-[0-9]+)?|gemini-[0-9.]+|deepseek-[vr][0-9.]+|qwen[0-9.]+(?:-[0-9]+b)?|inkling-[0-9.]+|kimi-k[0-9.]+|llama-[0-9.]+)"
+        r"(?:-(?:mini|small|nano|pro|codex|max|astra|flash|preview|latest|[0-9]{2,8})){0,5}",
         model,
     ):
         return model
@@ -260,6 +265,11 @@ def measure(name, sessions, a, table):
         if a.model and e["model"] not in a.model:
             log.append(["model excluded", e["id"]])
     priced = bool(complete and None not in costs)
+    if any(e.get("reference") for e in rows):
+        warn("reference_pricing")
+        # An agent resends its context, so no hits at all means no reporting.
+        if len(rows) > 1 and not tokens["input_cache_read"]:
+            warn("cache_reads_not_reported")
     subtotal = sum(v for v in costs if v is not None)
     benchmark, adjustment = uninterrupted([e for e in events if not e.get("side")], rows, subtotal, log) if priced else (None, None)
     if priced and benchmark is None:

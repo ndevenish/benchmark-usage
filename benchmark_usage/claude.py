@@ -22,7 +22,8 @@ def record(s, t, key, model, u, **kw):
         t,
         key,
         model,
-        "anthropic",
+        # Claude Code can also be pointed at a local server.
+        "anthropic" if str(model).startswith("claude-") else None,
         [i, r, w, add(i, r, w), subtract(o, h), h, o, None],
         includes=True,
         tier=u.get("service_tier"),

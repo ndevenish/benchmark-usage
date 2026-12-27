@@ -374,6 +374,37 @@ class TestUsage(unittest.TestCase):
         d = self.measure(self.file(rows, "retry.jsonl"), "--harness", "claude")
         self.assertEqual(d["timing"]["active_seconds"], 300)
 
+    def test_reference_price_for_local_model(self):
+        for model, day, cost in [("qwen3.8-27b", "12-27", .000041325), ("inkling-2-mini", "12-27", .000007725),
+                                 ("qwen3.8-27b", "12-01", None), ("other-local", "12-27", None)]:
+            rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+            for row in rows:
+                row["timestamp"] = row["timestamp"].replace("06-01", day)
+                if row["type"] == "assistant":
+                    row["message"]["model"] = model
+            with self.subTest(model=model, day=day):
+                d = self.measure(self.file(rows), "--harness", "claude")
+                self.assertIsNone(d["models"][0]["provider"])
+                self.assertEqual(d["accounting"]["status"], "complete")
+                if cost is None:
+                    self.assertIsNone(d["cost"]["benchmark_estimate"])
+                    self.assertNotIn("reference_pricing", d["accounting"]["warnings"])
+                else:
+                    self.assertAlmostEqual(d["cost"]["benchmark_estimate"], cost, 12)
+                    self.assertEqual(d["accounting"]["warnings"], ["reference_pricing"])
+                    self.assertEqual(d["model"], model)
+        for read, warned in ((0, True), (50, False)):
+            rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+            rows[1] = json.loads(json.dumps(dict(rows[2], requestId="first")))
+            for row in rows:
+                row["timestamp"] = row["timestamp"].replace("06-01", "12-27")
+                if row["type"] == "assistant":
+                    row["message"]["model"] = "qwen3.8-27b"
+                    row["message"]["usage"]["cache_read_input_tokens"] = read
+            d = self.measure(self.file(rows), "--harness", "claude")
+            self.assertEqual("cache_reads_not_reported" in d["accounting"]["warnings"], warned)
+            self.assertEqual(d["accounting"]["status"], "complete")
+
     def test_no_overwrite(self):
         path = self.file(self.raw)
         original = path.read_bytes()

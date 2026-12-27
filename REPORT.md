@@ -22,7 +22,10 @@ with source URLs, verification date and a new numeric version, and measure again
     --pricing prices.json --output verified-usage.json
 
 Publish that table alongside the report. Never guess rates or edit the output
-JSON. If there is no official price, show the cost as unavailable.
+JSON. For a model that was served locally, check the reference rule against that
+host's current price instead, and label the cost on the card as the hosted price,
+naming the host. With a cache_reads_not_reported warning, show it as "up to".
+If there is no price at all, show the cost as unavailable.
 
 Commit the contents of RUN/work to a new branch named BRANCH. On results, add
 the game as BRANCH.html with external assets in BRANCH/, and the final report,
