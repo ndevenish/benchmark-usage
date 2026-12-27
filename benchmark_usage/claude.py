@@ -81,7 +81,7 @@ def stops(s):
             if following == "request":
                 continue
             e["kind"] = "end"
-        elif e["kind"] in ("user", "request"):
+        elif e["kind"] in ("user", "start", "request"):
             following = e["kind"]
         s.events.append(e)
     s.events.reverse()
@@ -91,6 +91,7 @@ def read(path, s):
     state = None
     command = None
     anchors, written = {}, {}
+    handbacks = set()
     reporting = False
     for d in lines(path):
         k, t, m = d.get("type"), timestamp(d.get("timestamp")), d.get("message") or {}
@@ -116,11 +117,20 @@ def read(path, s):
             results = [b for b in blocks if b.get("type") == "tool_result"]
             for b in results:
                 s.emit("result", t, b.get("tool_use_id"))
+                if b.get("tool_use_id") in handbacks:
+                    s.emit("end", t)
             text = (
                 content
                 if isinstance(content, str)
                 else "\n".join(b["text"] for b in blocks if b.get("type") == "text")
             )
+            if d.get("isSidechain") and not results:
+                # Subagent prompts are not user prompts, but do set it working.
+                stopped = text.startswith("[Request interrupted by user")
+                s.emit("end" if stopped else "start", t)
+            elif (d.get("origin") or {}).get("kind") == "peer":
+                # A subagent's report can wake the main session.
+                s.emit("start", t)
             if (d.get("origin") or {}).get("kind") == "auto-continuation":
                 # Claude Code resumed by itself once a usage limit reset.
                 s.emit("user", t, d.get("uuid"), marker=None, continuation=True)
@@ -157,6 +167,8 @@ def read(path, s):
         for b in blocks:
             if b.get("type") in ("tool_use", "server_tool_use"):
                 s.emit("tool", t, b.get("id"), spawn=b.get("name") in ("Task", "Agent"))
+                if b.get("name") == "SubagentHandback":
+                    handbacks.add(b.get("id"))
         u = m.get("usage") or {}
         key = d.get("requestId") or m.get("id")
         record(s, t, key, m.get("model"), u, effort=d.get("effort"))

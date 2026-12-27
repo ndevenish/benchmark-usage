@@ -22,6 +22,28 @@ def union(spans):
     return total
 
 
+def worked(events):
+    """Spans in which a subagent was busy, or None if its end is not recorded."""
+    spans = []
+    opened = reply = None
+    for e in events:
+        k = e["kind"]
+        if e["t"] is None or e.get("side"):
+            continue
+        if k == "end":
+            if opened is not None:
+                spans.append((opened, e["t"]))
+            elif spans:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], e["t"]))
+            opened = None
+        elif opened is None and k in ("start", "user", "request", "tool", "result"):
+            if k != "request" or not e["id"] or e["id"] != reply:
+                opened = e["t"]
+        if k == "request":
+            reply = e["id"]
+    return spans if spans and opened is None else None
+
+
 def public(model):
     if isinstance(model, str) and re.fullmatch(
         r"(?:gpt-[0-9]+(?:[.][0-9]+)?o?|o[134]|claude-(?:opus|sonnet|haiku)-[0-9]+(?:-[0-9]+)?|gemini-[0-9.]+|deepseek-[vr][0-9.]+|qwen[0-9.]+(?:-[0-9]+b)?|inkling-[0-9.]+|kimi-k[0-9.]+|llama-[0-9.]+)"
@@ -164,6 +186,7 @@ def measure(name, sessions, a, table):
     for e in main[:lo] + main[hi:]:
         log.append(["outside bounds", e["kind"], e["id"]])
     children = []
+    childspans = []
     for s in sessions:
         if (
             not s.parent
@@ -182,8 +205,16 @@ def measure(name, sessions, a, table):
             log.append(["excluded child", s.id])
             continue
         if s.fork:
+            childspans.append(None)
             continue
         children.append(s.id)
+        childspans.append(
+            worked(
+                e
+                for e in s.events
+                if stop is None or e["t"] is None or e["t"] < stop
+            )
+        )
         if s.uncertain:
             warn("child_cost_state_differs")
         if a.parent_includes_agents:
@@ -303,7 +334,7 @@ def measure(name, sessions, a, table):
     opened = reply = None
     valid = bool(events and events[0]["kind"] == "user")
     for e in events:
-        if e["kind"] == "user" and opened is None:
+        if e["kind"] in ("user", "start") and opened is None:
             opened = e["t"]
         if e["kind"] == "request" and not e.get("side"):
             # One reply can be logged as several records, each marked as the end.
@@ -316,14 +347,23 @@ def measure(name, sessions, a, table):
         elif e["kind"] == "end" and spans and opened is None and e["t"] is not None:
             # Claude Code logs turn_duration just after the end_turn response.
             spans[-1] = (spans[-1][0], max(spans[-1][1], e["t"]))
+    # Subagents can overlap the main turns and each other, or outlast them.
+    known = None not in childspans and not warnings & {
+        "undated_child",
+        "undated_child_request",
+        "child_crosses_start",
+        "missing_agent_records",
+    }
+    if known:
+        spans += [x for c in childspans for x in c]
     active = (
         union(spans)
         if valid
         and spans
         and opened is None
         and wall is not None
-        and not children
-        and spans[-1][1] == last
+        and known
+        and max(b for _, b in spans) == last
         else None
     )
     toolspans = [(e["t"], e.get("until") or results.get(k)) for k, e in tools.items()]

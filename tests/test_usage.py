@@ -425,6 +425,72 @@ class TestUsage(unittest.TestCase):
                 else:
                     self.assertIsNone(after["timing"]["active_seconds"])
 
+    def test_active_time_with_subagents(self):
+        def at(sec):
+            return f"2026-06-01T10:{sec // 60:02}:{sec % 60:02}Z"
+
+        usage = {"input_tokens": 1, "output_tokens": 1}
+
+        def user(sec, content, **kw):
+            return dict(type="user", timestamp=at(sec), uuid=f"u{sec}", cwd="/x", sessionId="main",
+                        message=dict(role="user", content=content), **kw)
+
+        def reply(sec, key, *blocks, stop="tool_use", **kw):
+            return dict(type="assistant", timestamp=at(sec), requestId=key, cwd="/x", sessionId="main",
+                        message=dict(id=key, model="claude-opus-5-6", stop_reason=stop, usage=usage,
+                                     content=[dict(type="tool_use", id=key + b, name=b, input={}) for b in blocks]), **kw)
+
+        def result(sec, key, **kw):
+            return user(sec, [dict(type="tool_result", tool_use_id=key, content="ok")], **kw)
+
+        side = dict(isSidechain=True)
+
+        def child(key, start, end, handback=True):
+            rows = [user(start, "look", **side), reply(start + 1, key + "1", "Read", **side),
+                    result(start + 2, key + "1Read", **side)]
+            if handback:
+                return rows + [reply(end - 1, key + "2", "SubagentHandback", **side),
+                               result(end, key + "2SubagentHandback", **side)]
+            return rows + [reply(end, key + "2", stop="end_turn", **side)]
+
+        def main(*kids):
+            return [user(0, "[BENCHMARK_START] go"), reply(5, "m1", *["Agent"] * kids[0]),
+                    reply(100, "m2", stop="end_turn")]
+
+        again = [user(200, "more", isMeta=True, **side), reply(230, "a3", stop="end_turn", **side)]
+        killed = child("a", 10, 60)[:3]
+        cases = {
+            "inside": ([child("a", 10, 60)], 100),
+            "plain ending": ([child("a", 10, 60, False)], 100),
+            "outlasts": ([child("a", 10, 160)], 160),
+            "resumed after a gap": ([child("a", 10, 60) + again], 130),
+            "never finished": ([killed], None),
+            "interrupted": ([killed + [user(50, "[Request interrupted by user]", **side)]], 100),
+        }
+        for name, (kids, active) in cases.items():
+            with self.subTest(name):
+                folder = "case-" + name.replace(" ", "-")
+                (self.tmp / folder / "subagents").mkdir(parents=True)
+                rows = [dict(r, sessionId=folder) for r in main(len(kids))]
+                path = self.file(rows, folder + ".jsonl")
+                for i, rows in enumerate(kids):
+                    self.file(rows, f"{folder}/subagents/agent-{i}.jsonl")
+                d = self.measure(path, "--harness", "claude", "--through-session-end")
+                self.assertEqual(d["activity"]["subagents"], len(kids))
+                self.assertEqual(d["timing"]["active_seconds"], active)
+        with self.subTest("report wakes the main session"):
+            (self.tmp / "case-woken/subagents").mkdir(parents=True)
+            woken = main(1) + [user(300, "report", isMeta=True, origin=dict(kind="peer")),
+                               reply(320, "m3", stop="end_turn")]
+            path = self.file([dict(r, sessionId="case-woken") for r in woken], "case-woken.jsonl")
+            self.file(child("a", 10, 200), "case-woken/subagents/agent-0.jsonl")
+            d = self.measure(path, "--harness", "claude", "--through-session-end")
+            self.assertEqual(d["timing"]["active_seconds"], 220)
+            self.assertEqual(d["timing"]["waiting_for_user_seconds"], 100)
+        with self.subTest("log missing"):
+            d = self.measure(self.file(main(1), "case-missing.jsonl"), "--harness", "claude", "--through-session-end")
+            self.assertIsNone(d["timing"]["active_seconds"])
+
     def test_no_overwrite(self):
         path = self.file(self.raw)
         original = path.read_bytes()
