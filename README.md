@@ -21,16 +21,19 @@ JSON is the default. Output and audit files must be new. Errors exit nonzero. Pa
 
 ## Isolated runs
 
-`benchmark-run` starts each attempt in a new clone holding only main, with an empty Claude Code or Codex configuration, and measures usage when the session exits. No reporting prompt is needed. See `benchmark-run --help`.
+`benchmark-run` starts each attempt in a new clone holding only main, with an empty Claude Code or Codex configuration, and measures usage when the session exits. No reporting prompt is needed. It refuses to start while `benchmark-stash check` finds earlier runs that the agent could read.
 
-An agent can read anything its user can, so run it as a separate macOS user. Hand over the task as a bundle, which holds only main and avoids git's ownership check:
+`benchmark-stash hide` moves those into an encrypted disk image and `restore` moves them back. Originals are only removed once the copies have been read back and compared. Restore never overwrites anything. There is no way back without the passphrase. List what to hide in `~/.config/benchmark-usage/stash-paths`, one path per line, with ~ and wildcards allowed.
 
 ```sh
-git -C ~/GTP bundle create /Users/Shared/bench/task.bundle main
-benchmark-run --repo /Users/Shared/bench/task.bundle --archive /Users/Shared/bench/done NAME -- claude --model MODEL --effort LEVEL
+git -C ~/GTP bundle create ~/task.bundle main     # holds only main
+benchmark-stash hide
+benchmark-run --repo ~/task.bundle NAME -- claude --model MODEL --effort LEVEL
+benchmark-stash hide                              # before the next run
+benchmark-stash restore                           # when all are done
 ```
 
-Make the archive folder yours with mode 1733. The benchmark user can then add finished runs but not list them.
+`uv tool install .` installs all three commands. For a firmer boundary run the agent as a separate macOS user, with an `--archive` folder of mode 1733 owned by you.
 
 ## Selection and boundaries
 
