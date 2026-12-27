@@ -405,6 +405,26 @@ class TestUsage(unittest.TestCase):
             self.assertEqual("cache_reads_not_reported" in d["accounting"]["warnings"], warned)
             self.assertEqual(d["accounting"]["status"], "complete")
 
+    def test_final_reply_in_two_records(self):
+        for same in (True, False):
+            rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+            last = max(i for i, r in enumerate(rows) if r["type"] == "assistant")
+            rows = rows[: last + 1]
+            rows[last]["message"]["stop_reason"] = "end_turn"
+            text = json.loads(json.dumps(rows[last]))
+            text["timestamp"] = text["timestamp"][:-1].split(".")[0] + ".900Z"
+            if not same:
+                text["requestId"] = text["message"]["id"] = "another"
+            before = self.measure(self.file(rows), "--harness", "claude")
+            after = self.measure(self.file(rows + [text]), "--harness", "claude")
+            with self.subTest(same=same):
+                self.assertIsNotNone(before["timing"]["active_seconds"])
+                if same:
+                    self.assertGreater(after["timing"]["active_seconds"], before["timing"]["active_seconds"])
+                    self.assertEqual(after["tokens"], before["tokens"])
+                else:
+                    self.assertIsNone(after["timing"]["active_seconds"])
+
     def test_no_overwrite(self):
         path = self.file(self.raw)
         original = path.read_bytes()

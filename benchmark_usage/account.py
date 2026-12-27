@@ -300,13 +300,16 @@ def measure(name, sessions, a, table):
     last = max(ends, default=None)
     wall = last - begin if None not in (last, begin) and last >= begin else None
     spans = []
-    opened = None
+    opened = reply = None
     valid = bool(events and events[0]["kind"] == "user")
     for e in events:
         if e["kind"] == "user" and opened is None:
             opened = e["t"]
-        if e["kind"] == "request" and opened is None and not e.get("side"):
-            valid = False
+        if e["kind"] == "request" and not e.get("side"):
+            # One reply can be logged as several records, each marked as the end.
+            if opened is None and (not e["id"] or e["id"] != reply):
+                valid = False
+            reply = e["id"]
         if e["kind"] == "end" and opened is not None and e["t"] is not None:
             spans.append((opened, e["t"]))
             opened = None
