@@ -12,8 +12,68 @@ def metadata(path):
     return Session(path.stem)
 
 
+def record(s, t, key, model, u, **kw):
+    i, r, w, o = [
+        u.get(a)
+        for a in "input_tokens cache_read_input_tokens cache_creation_input_tokens output_tokens".split()
+    ]
+    h = (u.get("output_tokens_details") or {}).get("thinking_tokens")
+    s.request(
+        t,
+        key,
+        model,
+        "anthropic",
+        [i, r, w, add(i, r, w), subtract(o, h), h, o, None],
+        includes=True,
+        tier=u.get("service_tier"),
+        hour=(u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens"),
+        provider_cost=u.get("provider_cost_usd"),
+        method="message usage",
+        **kw,
+    )
+
+
+def summaries(path):
+    """Compaction requests, which Claude Code logs outside the transcript."""
+    log = path.parent / path.stem / "subagents/model-calls/calls.jsonl.record"
+    model = None
+    for d in lines(log) if log.is_file() else ():
+        a = d.get("attachment")
+        if not isinstance(a, dict) or a.get("source") != "compact":
+            continue
+        model = (a.get("sent") or {}).get("model") or model
+        came = a.get("came") or {}
+        if came.get("usage") and d.get("timestamp"):
+            key = came.get("requestId") or d.get("uuid")
+            yield timestamp(d["timestamp"]), key, model, came["usage"]
+
+
+def compactions(path, s, anchors, written):
+    """Charge each summary where its compaction takes effect.
+
+    A summary can be precomputed long before that, so match its request to the
+    time the summary message was written rather than to the boundary.
+    """
+    calls = list(summaries(path))
+    events, s.events = s.events, []
+    for e in events:
+        if e["kind"] == "compact" and e["id"] in anchors:
+            t = written.get(anchors[e["id"]], e["t"])
+            near = [c for c in calls if t is not None and abs(c[0] - t) <= 5]
+            if near:
+                call = min(near, key=lambda c: abs(c[0] - t))
+                calls.remove(call)
+                record(s, e["t"], *call[1:], side=True)
+            else:
+                s.emit("issue", e["t"], reason="compaction_usage_missing")
+        s.events.append(e)
+    for call in calls:
+        s.audit.append(["compaction summary not used", call[1]])
+
+
 def read(path, s):
     state = None
+    anchors, written = {}, {}
     reporting = False
     for d in lines(path):
         k, t, m = d.get("type"), timestamp(d.get("timestamp")), d.get("message") or {}
@@ -28,6 +88,11 @@ def read(path, s):
             "microcompact_boundary",
         ):
             s.emit("compact", t, d.get("uuid"))
+            if d["subtype"] == "compact_boundary":
+                kept = (d.get("compactMetadata") or {}).get("preservedSegment") or {}
+                anchors[d.get("uuid")] = kept.get("anchorUuid")
+        if d.get("isCompactSummary") and t is not None:
+            written[d.get("uuid")] = t
         if k == "system" and d.get("subtype") == "turn_duration":
             s.emit("end", t)
         if k == "user":
@@ -64,30 +129,14 @@ def read(path, s):
             if b.get("type") in ("tool_use", "server_tool_use"):
                 s.emit("tool", t, b.get("id"), spawn=b.get("name") in ("Task", "Agent"))
         u = m.get("usage") or {}
-        i, r, w, o = [
-            u.get(a)
-            for a in "input_tokens cache_read_input_tokens cache_creation_input_tokens output_tokens".split()
-        ]
-        h = (u.get("output_tokens_details") or {}).get("thinking_tokens")
         key = d.get("requestId") or m.get("id")
-        s.request(
-            t,
-            key,
-            m.get("model"),
-            "anthropic",
-            [i, r, w, add(i, r, w), subtract(o, h), h, o, None],
-            effort=d.get("effort"),
-            includes=True,
-            tier=u.get("service_tier"),
-            hour=(u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens"),
-            provider_cost=u.get("provider_cost_usd"),
-            method="message usage",
-        )
+        record(s, t, key, m.get("model"), u, effort=d.get("effort"))
         if m.get("stop_reason") == "end_turn":
             s.emit("end", t)
         if not key:
             s.emit("issue", t, reason="missing_request_id")
 
+    compactions(path, s, anchors, written)
     if state and isinstance(state.get("modelUsage"), dict):
         expected = sum(x.get("outputTokens", 0) for x in state["modelUsage"].values())
         before_report = next(

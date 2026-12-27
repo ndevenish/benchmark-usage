@@ -248,7 +248,7 @@ class TestUsage(unittest.TestCase):
 
     def test_compaction_and_cost_state(self):
         rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
-        rows.insert(1, dict(type="system", subtype="compact_boundary"))
+        rows.insert(1, dict(type="system", subtype="microcompact_boundary"))
         rows.insert(
             2,
             dict(
@@ -274,6 +274,54 @@ class TestUsage(unittest.TestCase):
         self.assertEqual(d["accounting"]["status"], "partial")
         self.assertIsNone(d["cost"]["benchmark_estimate"])
         self.assertEqual(d["activity"]["context_compactions"], 1)
+
+    def test_compaction_summary_usage(self):
+        base = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+        # A finished response, which has cache lifetimes, that carries on the turn.
+        base[1] = dict(base[2], message=dict(base[2]["message"], stop_reason="tool_use"))
+
+        def at(second):
+            return f"2026-06-01T00:00:{second:02}Z"
+
+        def call(second, output, **kw):
+            usage = dict(input_tokens=4, cache_creation_input_tokens=0,
+                         cache_read_input_tokens=50, output_tokens=output)
+            return [
+                dict(attachment=dict(kw, sent=dict(model="claude-sonnet-4-6"))),
+                dict(timestamp=at(second), uuid=f"call-{second}",
+                     attachment=dict(kw, came=dict(requestId=None, usage=usage))),
+            ]
+
+        def case(name, boundary, written, log):
+            base[-1]["timestamp"] = at(40)
+            compact = [
+                dict(type="system", subtype="compact_boundary", uuid="b",
+                     timestamp=at(boundary),
+                     compactMetadata=dict(preservedSegment=dict(anchorUuid="s"))),
+                dict(type="user", isCompactSummary=True, uuid="s",
+                     timestamp=at(written), message=dict(content="summary")),
+            ]
+            end = dict(base[2], requestId="r2", timestamp=at(30))
+            rows = (base[:2] + compact + [end, base[3]] if boundary < 40
+                    else base[:2] + [end, base[3]] + compact)
+            path = self.file(rows, name + ".jsonl")
+            if log:
+                folder = self.tmp / name / "subagents/model-calls"
+                folder.mkdir(parents=True)
+                self.file(log, f"{name}/subagents/model-calls/calls.jsonl.record")
+            d = self.measure(path, "--harness", "claude")
+            return (d["headline"]["value"], d["activity"]["context_compactions"],
+                    d["accounting"]["status"], d["accounting"]["warnings"])
+
+        side = call(12, 500, source="fork", plugin="cc-plugin-btw")
+        plain = case("none", 45, 45, None)[0]
+        used = case("used", 20, 10, side + call(10, 7, source="compact"))
+        self.assertEqual(used, (plain + 7, 1, "complete", []))
+        later = case("later", 45, 10, side + call(10, 7, source="compact"))
+        self.assertEqual(later, (plain, 0, "complete", []))
+        missing = case("missing", 20, 10, None)
+        self.assertEqual(missing[:3], (plain, 1, "partial"))
+        self.assertIn("compaction_usage_missing", missing[3])
 
     def test_no_overwrite(self):
         path = self.file(self.raw)

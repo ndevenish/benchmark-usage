@@ -261,7 +261,7 @@ def measure(name, sessions, a, table):
             log.append(["model excluded", e["id"]])
     priced = bool(complete and None not in costs)
     subtotal = sum(v for v in costs if v is not None)
-    benchmark, adjustment = uninterrupted(events, rows, subtotal, log) if priced else (None, None)
+    benchmark, adjustment = uninterrupted([e for e in events if not e.get("side")], rows, subtotal, log) if priced else (None, None)
     if priced and benchmark is None:
         warn("continuation_pricing_uncertain")
     local = [e.get("local_cost") for e in rows]
@@ -280,7 +280,7 @@ def measure(name, sessions, a, table):
         )
         for (p, m), g in groups.items()
     ]
-    efforts = {e.get("effort") for e in rows}
+    efforts = {e.get("effort") for e in rows if not e.get("side")}
     effort = next(iter(efforts)) if len(efforts) == 1 else None
     ends = [
         e["t"]
@@ -295,7 +295,7 @@ def measure(name, sessions, a, table):
     for e in events:
         if e["kind"] == "user" and opened is None:
             opened = e["t"]
-        if e["kind"] == "request" and opened is None:
+        if e["kind"] == "request" and opened is None and not e.get("side"):
             valid = False
         if e["kind"] == "end" and opened is not None and e["t"] is not None:
             spans.append((opened, e["t"]))
