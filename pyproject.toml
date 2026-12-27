@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "benchmark-usage"
+version = "1.1.0"
+requires-python = ">=3.9"
+description = "Offline coding agent session accounting"
+
+[project.scripts]
+benchmark-usage = "benchmark_usage.__main__:main"
+
+[tool.setuptools]
+packages = ["benchmark_usage"]
+
+[tool.setuptools.package-data]
+benchmark_usage = ["prices.json"]

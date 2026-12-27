@@ -1,0 +1,456 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Benchmark usage 1.0",
+  "definitions": {
+    "tokens": {
+      "type": "object",
+      "properties": {
+        "input_uncached": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "input_cache_read": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "input_cache_write": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "input_total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "output_non_reasoning": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "output_reasoning": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "output_total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "total_processed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "input_uncached",
+        "input_cache_read",
+        "input_cache_write",
+        "input_total",
+        "output_non_reasoning",
+        "output_reasoning",
+        "output_total",
+        "total_processed"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "tool_version": {
+      "type": "string"
+    },
+    "harness": {
+      "enum": [
+        "claude",
+        "codex",
+        "opencode"
+      ]
+    },
+    "harness_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reasoning_effort": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tokens": {
+      "$ref": "#/definitions/tokens"
+    },
+    "headline": {
+      "type": "object",
+      "properties": {
+        "metric": {
+          "enum": [
+            "generated_tokens",
+            "reported_output_tokens"
+          ]
+        },
+        "value": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "includes_reasoning": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "metric",
+        "value",
+        "includes_reasoning",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "first": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "last": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "wall_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "active_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "waiting_for_user_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tool_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "external_wait_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "first",
+        "last",
+        "wall_seconds",
+        "active_seconds",
+        "waiting_for_user_seconds",
+        "tool_seconds",
+        "external_wait_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "cost": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "enum": [
+            "USD"
+          ]
+        },
+        "pricing_version": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "provider_reported": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "harness_reported": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "api_equivalent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "partial_api_equivalent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "currency",
+        "pricing_version",
+        "complete",
+        "provider_reported",
+        "harness_reported",
+        "api_equivalent",
+        "partial_api_equivalent"
+      ],
+      "additionalProperties": false
+    },
+    "activity": {
+      "type": "object",
+      "properties": {
+        "model_requests": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tool_calls": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "context_compactions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "manual_continuations": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "other_followups": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "subagents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "model_requests",
+        "tool_calls",
+        "context_compactions",
+        "manual_continuations",
+        "other_followups",
+        "subagents"
+      ],
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tokens": {
+            "$ref": "#/definitions/tokens"
+          },
+          "requests": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "model",
+          "provider",
+          "tokens",
+          "requests"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "accounting": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "method": {
+          "type": "string"
+        },
+        "boundary_method": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model_filtered": {
+          "type": "boolean"
+        },
+        "parent_includes_agents": {
+          "type": "boolean"
+        },
+        "token_complete": {
+          "type": "object",
+          "properties": {
+            "input_uncached": {
+              "type": "boolean"
+            },
+            "input_cache_read": {
+              "type": "boolean"
+            },
+            "input_cache_write": {
+              "type": "boolean"
+            },
+            "input_total": {
+              "type": "boolean"
+            },
+            "output_non_reasoning": {
+              "type": "boolean"
+            },
+            "output_reasoning": {
+              "type": "boolean"
+            },
+            "output_total": {
+              "type": "boolean"
+            },
+            "total_processed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "input_uncached",
+            "input_cache_read",
+            "input_cache_write",
+            "input_total",
+            "output_non_reasoning",
+            "output_reasoning",
+            "output_total",
+            "total_processed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "status",
+        "method",
+        "boundary_method",
+        "warnings",
+        "model_filtered",
+        "parent_includes_agents",
+        "token_complete"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool_version",
+    "harness",
+    "harness_version",
+    "model",
+    "reasoning_effort",
+    "tokens",
+    "headline",
+    "timing",
+    "cost",
+    "activity",
+    "models",
+    "accounting"
+  ],
+  "additionalProperties": false
+}

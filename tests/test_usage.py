@@ -1,0 +1,326 @@
+import contextlib
+import io
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from benchmark_usage.__main__ import run
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+class TestUsage(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.raw = [
+            json.loads(line) for line in (FIX / "codex.jsonl").read_text().splitlines()
+        ]
+
+    def file(self, records, name="session.jsonl"):
+        path = self.tmp / name
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+        return path
+
+    def measure(self, f, *args):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return run(["--session-file", str(f), *args])
+
+    def test_codex(self):
+        audit = self.tmp / "audit"
+        d = self.measure(FIX / "codex.jsonl", "--audit", str(audit))
+        self.assertEqual(
+            list(d["tokens"].values()), [60, 40, None, 100, 20, 10, 30, 130]
+        )
+        self.assertEqual(d["timing"]["tool_seconds"], 2)
+        self.assertEqual(d["cost"]["api_equivalent"], 0.00061)
+        self.assertNotIn("private", json.dumps(d))
+        self.assertIn("private", audit.read_text())
+        self.assertTrue(d["headline"]["complete"])
+
+    def test_claude_stream(self):
+        d = self.measure(FIX / "claude.jsonl")
+        self.assertEqual(
+            list(d["tokens"].values()), [3, 50, 10, 63, None, None, 20, 83]
+        )
+        self.assertEqual(d["activity"]["model_requests"], 1)
+        self.assertEqual(d["cost"]["api_equivalent"], 0.0003705)
+
+    def test_open(self):
+        d = self.measure(FIX / "opencode.json")
+        self.assertEqual(list(d["tokens"].values()), [10, 60, 0, 70, 20, 5, 25, 95])
+        self.assertEqual(d["timing"]["tool_seconds"], 5)
+        self.assertIsNone(d["cost"]["provider_reported"])
+        self.assertEqual(d["cost"]["harness_reported"], 0.002)
+
+    def test_continuations(self):
+        raw = self.raw
+        rows = raw[:7]
+        for n, text in enumerate(["continue", "keep going", "revise"]):
+            for event in [raw[7], raw[5], raw[6]]:
+                e = json.loads(json.dumps(event))
+                e["timestamp"] = "2026-06-01T00:00:%02dZ" % (
+                    10 * n
+                    + 10
+                    + {"user_message": 0, "token_count": 2, "task_complete": 5}[
+                        e["payload"]["type"]
+                    ]
+                )
+                if "message" in e["payload"]:
+                    e["payload"]["message"] = text
+                if "info" in e["payload"]:
+                    u = e["payload"]["info"]["total_token_usage"]
+                    for k in u:
+                        u[k] *= n + 2
+                rows.append(e)
+        d = self.measure(self.file(rows), "--through-session-end")
+        self.assertEqual(d["headline"]["value"], 120)
+        self.assertEqual(d["activity"]["manual_continuations"], 2)
+        self.assertEqual(d["activity"]["other_followups"], 1)
+        self.assertEqual(d["timing"]["active_seconds"], 20)
+        self.assertEqual(d["timing"]["waiting_for_user_seconds"], 15)
+
+    def test_reset(self):
+        raw = self.raw
+        rows = raw[:6] + [raw[5]]
+        for n in [20, 5]:
+            e = json.loads(json.dumps(raw[5]))
+            for u in e["payload"]["info"].values():
+                u.update(
+                    output_tokens=n, total_tokens=100 + n, reasoning_output_tokens=1
+                )
+            rows.extend([{"type": "compacted"}, e])
+        d = self.measure(self.file(rows + raw[6:] + [raw[5]]))
+        self.assertEqual(d["headline"]["value"], 55)
+        self.assertEqual(d["activity"]["model_requests"], 3)
+        self.assertEqual(d["activity"]["context_compactions"], 2)
+
+    def test_raw_mixed(self):
+        raw = self.raw
+        usage = raw[5]["payload"]["info"]["last_token_usage"]
+
+        def response(key, model):
+            return dict(
+                type="token_usage_record",
+                timestamp=raw[5]["timestamp"],
+                payload=dict(response_id=key, model=model, usage=usage),
+            )
+
+        r = response("a", "gpt-5.4")
+        p = self.file(
+            raw[:5]
+            + [r, r, raw[5], response("b", "unknown")]
+            + raw[6:]
+            + [response("c", "gpt-5.4")]
+        )
+        d = self.measure(p)
+        self.assertEqual(d["headline"]["value"], 60)
+        self.assertIsNone(d["cost"]["api_equivalent"])
+        self.assertEqual(d["cost"]["partial_api_equivalent"], 0.00061)
+        self.assertEqual(len(d["models"]), 2)
+        self.assertEqual(self.measure(p, "--model", "gpt-5.4")["headline"]["value"], 30)
+
+    def test_long(self):
+        for u in self.raw[5]["payload"]["info"].values():
+            u.update(input_tokens=300000, total_tokens=300030)
+        self.assertEqual(
+            self.measure(self.file(self.raw))["cost"]["api_equivalent"], 1.500495
+        )
+
+    def test_unknown(self):
+        for u in self.raw[5]["payload"]["info"].values():
+            del u["reasoning_output_tokens"]
+        self.raw[0]["payload"]["cli_version"] = "future"
+        d = self.measure(self.file(self.raw))
+        self.assertEqual(d["headline"]["metric"], "reported_output_tokens")
+        self.assertFalse(d["headline"]["complete"])
+        self.assertIsNone(d["harness_version"])
+
+    def test_boundaries(self):
+        f = self.file(self.raw[:7])
+        self.assertEqual(self.measure(f)["accounting"]["status"], "partial")
+        with self.assertRaises(ValueError):
+            self.measure(f, "--before-current-prompt")
+        with f.open("a") as stream:
+            stream.write('{"type":')
+        self.assertIn(
+            "invalid_record",
+            self.measure(f, "--through-session-end")["accounting"]["warnings"],
+        )
+        with self.assertRaises(ValueError):
+            self.measure(
+                self.file(
+                    self.raw
+                    + [dict(self.raw[1], payload=dict(self.raw[1]["payload"], id="u2"))]
+                )
+            )
+        self.file(self.raw, "second.jsonl")
+        with self.assertRaises(ValueError):
+            run(["--harness", "codex", "--root", str(self.tmp)])
+
+    def test_resume(self):
+        rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+        f = self.file(rows[:3])
+        g = self.file(
+            rows[:3] + [dict(rows[2], requestId="retry"), rows[-1]], "second.jsonl"
+        )
+        self.assertEqual(
+            self.measure(f, "--resume-file", str(g))["headline"]["value"], 40
+        )
+
+    def test_fork(self):
+        self.raw[0]["payload"]["forked_from_id"] = "other"
+        self.raw.insert(1, dict(self.raw[5]))
+        self.raw[6] = json.loads(json.dumps(self.raw[5 + 1]))
+        u = self.raw[6]["payload"]["info"]["total_token_usage"]
+        for k in u:
+            u[k] *= 2
+        self.assertEqual(self.measure(self.file(self.raw))["headline"]["value"], 30)
+
+    def test_sqlite(self):
+        path = self.tmp / "test.db"
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        db.executescript(
+            "PRAGMA journal_mode=WAL;CREATE TABLE session(id,parent_id);CREATE TABLE message(id,session_id,time_created,data);CREATE TABLE part(id,message_id,data);"
+        )
+        for n in range(3):
+            db.execute("insert into session values(?,?)", (str(n), "0" if n else None))
+            for j, e in enumerate(
+                json.loads((FIX / "opencode.json").read_text())["messages"]
+            ):
+                key = str(n) + str(j)
+                db.execute(
+                    "insert into message values(?,?,?,?)",
+                    (key, str(n), j, json.dumps(e["info"])),
+                )
+                for p in e["parts"]:
+                    db.execute(
+                        "insert into part values(?,?,?)", (key, key, json.dumps(p))
+                    )
+        db.commit()
+        d = self.measure(path)
+        self.assertEqual(d["headline"]["value"], 75)
+        self.assertEqual(d["activity"]["subagents"], 2)
+        self.assertEqual(
+            self.measure(path, "--parent-includes-agents")["headline"]["value"], 25
+        )
+
+    def test_missing(self):
+        d = self.measure(
+            self.file([{"type": "session_meta", "payload": {}}, self.raw[1]])
+        )
+        self.assertEqual(d["accounting"]["status"], "unavailable")
+        self.assertIsNone(d["headline"]["value"])
+
+    def test_strict_marker_and_historical(self):
+        self.raw[7]["payload"]["message"] = "report please"
+        self.raw[7]["payload"]["id"] = "finish"
+        path = self.file(self.raw)
+        with self.assertRaisesRegex(ValueError, "report marker"):
+            self.measure(path, "--require-report")
+        for args in [
+            ["--start-id", "u1", "--end-id", "finish"],
+            [
+                "--start-time",
+                "2026-06-01T00:00:00Z",
+                "--end-time",
+                "2026-06-01T00:00:08Z",
+            ],
+            ["--before-current-prompt"],
+        ]:
+            self.assertEqual(self.measure(path, *args)["headline"]["value"], 30)
+
+    def test_opencode_synthetic_and_missing_reasoning(self):
+        data = json.loads((FIX / "opencode.json").read_text())
+        data["messages"][0]["parts"].insert(
+            0, dict(type="text", synthetic=True, text="[BENCHMARK_REPORT]")
+        )
+        del data["messages"][1]["info"]["tokens"]["reasoning"]
+        path = self.tmp / "session.json"
+        path.write_text(json.dumps(data))
+        d = self.measure(path)
+        self.assertEqual(d["tokens"]["total_processed"], 95)
+        self.assertIsNone(d["tokens"]["output_total"])
+        self.assertEqual(d["accounting"]["status"], "partial")
+
+    def test_compaction_and_cost_state(self):
+        rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+        rows.insert(1, dict(type="system", subtype="compact_boundary"))
+        rows.insert(
+            2,
+            dict(
+                type="user",
+                isCompactSummary=True,
+                message=dict(content="[BENCHMARK_REPORT]"),
+            ),
+        )
+        rows.insert(
+            -1, dict(type="cost-state", modelUsage={"m": dict(outputTokens=27)})
+        )
+        d = self.measure(self.file(rows), "--harness", "claude")
+        self.assertEqual(d["headline"]["value"], 20)
+        self.assertIn("cost_state_differs", d["accounting"]["warnings"])
+        self.assertEqual(d["activity"]["context_compactions"], 1)
+
+    def test_no_overwrite(self):
+        path = self.file(self.raw)
+        original = path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            self.measure(path, "--output", str(path))
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_unsupported_tier(self):
+        self.raw[2]["payload"]["service_tier"] = "priority"
+        d = self.measure(self.file(self.raw))
+        self.assertIsNone(d["cost"]["api_equivalent"])
+        self.assertTrue(d["headline"]["complete"])
+
+    def test_claude_link(self):
+        rows = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+        path = self.file(rows, "private.jsonl")
+        child = self.tmp / "private/subagents"
+        child.mkdir(parents=True)
+        self.file(
+            [dict(rows[0], isSidechain=True), dict(rows[2], requestId="child")],
+            "private/subagents/agent-a.jsonl",
+        )
+        d = self.measure(path)
+        self.assertEqual(d["headline"]["value"], 40)
+        self.assertEqual(d["activity"]["subagents"], 1)
+
+    def test_persistent_effort(self):
+        self.raw[2]["payload"]["effort"] = "persistent"
+        report = self.measure(self.file(self.raw))
+        self.assertEqual(report["reasoning_effort"], "persistent")
+        self.assertEqual(report["headline"]["value"], 30)
+
+    def test_astra_cost(self):
+        self.raw[2]["payload"]["model"] = "gpt-6.3-astra"
+        for row in self.raw:
+            if "timestamp" in row:
+                row["timestamp"] = row["timestamp"].replace("06-01", "12-26")
+        for size, writes, expected in [(100, 0, .001696), (300000, 0, 4.801192), (100, 1, None)]:
+            for u in self.raw[5]["payload"]["info"].values():
+                u.update(input_tokens=size, total_tokens=size+30, cache_write_input_tokens=writes)
+            result = self.measure(self.file(self.raw))
+            self.assertEqual(result["cost"]["api_equivalent"], expected)
+
+    def test_benchmark_cache_recovery(self):
+        for prompt, compact, savings in [('continue', False, .00009),
+                                          ('revise', False, 0), ('continue', True, 0)]:
+            follow = json.loads(json.dumps(self.raw[7]))
+            follow['payload']['message'] = prompt
+            request = json.loads(json.dumps(self.raw[5]))
+            info = request['payload']['info']
+            info['last_token_usage'].update(cached_input_tokens=0)
+            info['total_token_usage'].update(input_tokens=200,output_tokens=60,
+                total_tokens=260,reasoning_output_tokens=20)
+            records = self.raw[:7]+[follow]+([{'type':'compacted'}] if compact else [])+[request]+self.raw[6:]
+            d = self.measure(self.file(records))
+            self.assertEqual(d['cost']['api_equivalent'], .00131)
+            self.assertEqual(d['cost']['continuation_cache_adjustment'], savings)
+            self.assertAlmostEqual(d['cost']['benchmark_estimate'], .00131-savings)
+            self.assertEqual(d['tokens']['input_uncached'],160)

@@ -1,0 +1,5 @@
+{"info":{"id":"private","version":"1.18.3"},"messages":[
+{"info":{"role":"user","time":{"created":1780272000000},"id":"a"},"parts":[{"type":"text","text":"[BENCHMARK_START]"}]},
+{"info":{"id":"x","role":"assistant","modelID":"gpt-5.4","providerID":"openai","finish":"stop","cost":0.002,"time":{"created":1780272001000,"completed":1780272008000},"tokens":{"input":10,"output":20,"reasoning":5,"cache":{"read":60,"write":0},"total":95}},"parts":[{"type":"tool","callID":"t","state":{"time":{"start":1780272002000,"end":1780272006000}}},{"type":"tool","callID":"u","state":{"time":{"start":1780272004000,"end":1780272007000}}}]},
+{"info":{"role":"user","time":{"created":1780272010000},"id":"b"},"parts":[{"type":"text","text":"[BENCHMARK_REPORT]"}]}
+]}

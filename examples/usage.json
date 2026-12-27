@@ -1,0 +1,87 @@
+{
+  "schema_version": "1.1",
+  "tool_version": "1.1.0",
+  "harness": "codex",
+  "harness_version": "0.180.0",
+  "model": "gpt-5.4",
+  "reasoning_effort": "high",
+  "tokens": {
+    "input_uncached": 60,
+    "input_cache_read": 40,
+    "input_cache_write": null,
+    "input_total": 100,
+    "output_non_reasoning": 20,
+    "output_reasoning": 10,
+    "output_total": 30,
+    "total_processed": 130
+  },
+  "headline": {
+    "metric": "generated_tokens",
+    "value": 30,
+    "includes_reasoning": true,
+    "complete": true
+  },
+  "timing": {
+    "first": "2026-06-01T00:00:00+00:00",
+    "last": "2026-06-01T00:00:05+00:00",
+    "wall_seconds": 5.0,
+    "active_seconds": 5.0,
+    "waiting_for_user_seconds": 0.0,
+    "tool_seconds": 2.0,
+    "external_wait_seconds": null
+  },
+  "cost": {
+    "currency": "USD",
+    "benchmark_estimate": 0.00061,
+    "continuation_cache_adjustment": 0.0,
+    "provider_reported": null,
+    "harness_reported": null,
+    "api_equivalent": 0.00061,
+    "partial_api_equivalent": null,
+    "pricing_version": "2026-12-27.2",
+    "complete": true
+  },
+  "activity": {
+    "model_requests": 1,
+    "tool_calls": 1,
+    "context_compactions": 0,
+    "manual_continuations": 0,
+    "other_followups": 0,
+    "subagents": 0
+  },
+  "models": [
+    {
+      "model": "gpt-5.4",
+      "provider": "openai",
+      "tokens": {
+        "input_uncached": 60,
+        "input_cache_read": 40,
+        "input_cache_write": null,
+        "input_total": 100,
+        "output_non_reasoning": 20,
+        "output_reasoning": 10,
+        "output_total": 30,
+        "total_processed": 130
+      },
+      "requests": 1
+    }
+  ],
+  "accounting": {
+    "status": "complete",
+    "method": "responses_or_deltas",
+    "boundary_method": "start_marker/report_marker",
+    "warnings": [],
+    "model_filtered": false,
+    "parent_includes_agents": false,
+    "token_complete": {
+      "input_uncached": true,
+      "input_cache_read": true,
+      "input_cache_write": false,
+      "input_total": true,
+      "output_non_reasoning": true,
+      "output_reasoning": true,
+      "output_total": true,
+      "total_processed": true
+    }
+  }
+}

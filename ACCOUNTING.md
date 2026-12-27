@@ -1,0 +1,43 @@
+# Accounting and compatibility
+
+## Codex
+
+Search `$CODEX_HOME/sessions` (default ~/.codex/sessions) for rollout JSONL. Prefer token_usage_record.usage by response_id and check thread_token_usage. Secondary token_count snapshots can diverge after compaction. Legacy event_msg.token_count uses successive total_token_usage differences checked against last_token_usage, skipping repeats and restarting at decreases. Aggregate-only differences lack reliable request counts. Repeated last-only observations are ambiguous. Read turn_context model and effort, preferring response model. Input includes cached input. Cache writes, where present, are treated as a separate input subset. Output normally includes reasoning. Only an explicit false inclusion flag triggers addition. Missing reasoning evidence changes the headline label. Count compacted records, tool calls and linked source.subagent.thread_spawn children. User response items and legacy user events supply boundaries.
+
+[Codex protocol](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs) · [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning)
+
+## Claude Code
+
+Search `$CLAUDE_CONFIG_DIR/projects` (default ~/.claude/projects). Collapse assistant blocks by requestId, falling back to message.id, retaining the largest output snapshot and latest tie. Separate recorded retry IDs count separately. Input equals input_tokens plus cache_read_input_tokens plus cache_creation_input_tokens. Thinking is included in output_tokens. output_tokens_details.thinking_tokens can supply the split. Ignore user tool_result wrappers, meta and summary messages. Count compact_boundary and microcompact_boundary. Follow session-ID/subagents transcripts. A saved cost-state.modelUsage disagreement flags partial coverage. It can include work outside visible requests or be stale. Never allocate the discrepancy to the game.
+
+[Claude Code costs](https://code.claude.com/docs/en/costs) · [Hooks and transcripts](https://code.claude.com/docs/en/hooks) · [Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)
+
+## OpenCode
+
+Read `$XDG_DATA_HOME/opencode/opencode.db` (default ~/.local/share/opencode/opencode.db), tables session, message and part, or a JSON export with info and messages containing info and parts. For API data save the same structure locally. No server is contacted. Follow parent_id. Count assistant messages once by ID, excluding redundant step and session totals. Multiple step finishes flag uncertain request count. Installed client code subtracts cache reads and writes from input and reasoning from output before storing. Add these disjoint components back and cross-check tokens.total. Costs on messages are harness values. Use time.created/completed and tool state times in milliseconds. Compaction parts indicate summaries. Synthetic text is ignored.
+
+[OpenCode repository](https://github.com/anomalyco/opencode) · [CLI](https://opencode.ai/docs/cli/)
+
+## Coverage and timing
+
+All adapters count recorded inference including tool context and summaries. There is no separate token charge for unsubmitted tool output. Missing requests, background work, hidden retries, detached agents, inherited records without IDs and unflushed data cannot always be detected. Unknown layouts may fail or produce partial results. Version strings alone do not establish compatibility. Activity counts are observed events. Continuations match continue, resume, keep going or go on, optionally prefixed by please and ending in a period or exclamation mark. Other user turns after the first count as follow-ups.
+
+Wall time runs from the selected start to the last recorded completion, result or usage event, excluding delay before reporting. Active time unions user-to-completion intervals where bounds are available. The remaining wall time is user wait. Parallel child activity makes active time unavailable. Tool time unions recorded tool spans or call-to-result intervals, which can include scheduling overhead. External process wait cannot be separated reliably and stays null. No inactivity cutoff is applied.
+
+Complete means recorded input and generated output with a supported boundary and no detected coverage issue. Missing component splits remain null. token_complete reports field coverage. Timing and pricing are independent. A partial headline is observed usage only. Unknown components propagate null through sums. Inconsistent components are suppressed while preserving a valid aggregate.
+
+## Pricing
+
+Use --pricing PATH to replace [prices.json](benchmark_usage/prices.json). Use a numeric dotted or dated version. Rules match exact provider, model, tier and UTC date from inclusive to until exclusive. Each has a source and verification date. Rates are USD per million tokens ordered uncached, read, write, output. Optional hour overrides one-hour writes and reasoning overrides that output subset. Long replaces rates above threshold per request or across the same model and session within the measured window for scope session. Missing tier defaults to standard API equivalent. Missing Claude write lifetime with writes prevents pricing. API estimates exclude subscriptions, discounts, regional premiums and non-token charges. No matching unique rule or missing usage leaves complete cost null. Only explicit usage.provider_cost_usd is treated as provider reported. No standard transcript sampled supplied it.
+
+[GPT-5.4 rates and long context](https://developers.openai.com/api/docs/models/gpt-5.4) · [Anthropic cache and model prices](https://platform.claude.com/docs/en/about-claude/pricing)
+
+## Local verification
+
+Checked real records from all three harnesses without copying transcripts. Three Codex 0.180.0 rollouts matched final thread input and output counters, including a 419-response rollout. Three OpenCode 1.18.3 and 1.14.28 sessions matched all five stored session components. Claude Code 2.1.35x transcripts parsed and repeated blocks collapsed, but sampled nonempty cost-state totals differed from message sums. Claude completeness remains unverified. Historical counter resets, explicit resumptions, fork boundaries, parallel attribution and price cases are fixture-tested. No live benchmark submission or invoice reconciliation was performed.
+
+[Astra pricing](https://developers.openai.com/api/docs/models/gpt-6.3-astra) uses per-request thresholds. Table coverage starts 2026-12-26 for the benchmark, assuming the verified rates applied the preceding day. Positive or unknown cache writes leave the estimate incomplete because retention is unknown.
+
+## Benchmark cost in schema 1.1
+
+Use cost.benchmark_estimate for comparison. cost.api_equivalent prices observed usage. Their difference, cost.continuation_cache_adjustment, estimates the extra cost of a lost cache prefix. For the first request after each simple continuation, assume the previous request’s cache hits would have remained cached. Reprice only the decrease in read tokens at that request’s read rate, taking replacement writes first and uncached input second. This leaves new input, outputs, compaction, tool work and revisions charged. Skip model, provider or session changes, compaction boundaries and shrinking context. The method assumes stable prefixes and cannot establish why cache hits fell. Mixed write lifetimes can make the estimate unavailable. A continuation’s own text is not separately tokenized. This estimates uninterrupted execution of the same work, not the behavior of a different run.

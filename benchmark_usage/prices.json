@@ -1,0 +1,262 @@
+{
+  "version": "2026-12-27.2",
+  "rules": [
+    {
+      "provider": "openai",
+      "model": "gpt-5.4",
+      "tier": "standard",
+      "from": "2026-03-05",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.4",
+      "rates": [
+        2.5,
+        0.25,
+        2.5,
+        15
+      ],
+      "threshold": 272000,
+      "scope": "session",
+      "long": [
+        5,
+        0.5,
+        5,
+        22.5
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-6",
+      "tier": "standard",
+      "from": "2026-02-17",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "rates": [
+        3,
+        0.3,
+        3.75,
+        15
+      ],
+      "hour": 6
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.4-mini",
+      "tier": "standard",
+      "from": "2026-03-17",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+      "rates": [
+        0.75,
+        0.075,
+        0.75,
+        4.5
+      ]
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.2",
+      "tier": "standard",
+      "from": "2025-12-11",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.2",
+      "rates": [
+        1.75,
+        0.175,
+        1.75,
+        14
+      ]
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.3-codex",
+      "tier": "standard",
+      "from": "2026-02-24",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.3-codex",
+      "rates": [
+        1.75,
+        0.175,
+        1.75,
+        14
+      ]
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.4-2026-03-05",
+      "tier": "standard",
+      "from": "2026-03-05",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.4",
+      "rates": [
+        2.5,
+        0.25,
+        2.5,
+        15
+      ],
+      "threshold": 272000,
+      "scope": "session",
+      "long": [
+        5,
+        0.5,
+        5,
+        22.5
+      ]
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.4-mini-2026-03-17",
+      "tier": "standard",
+      "from": "2026-03-17",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+      "rates": [
+        0.75,
+        0.075,
+        0.75,
+        4.5
+      ]
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.2-2025-12-11",
+      "tier": "standard",
+      "from": "2025-12-11",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.2",
+      "rates": [
+        1.75,
+        0.175,
+        1.75,
+        14
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-opus-4-6",
+      "tier": "standard",
+      "from": "2026-02-05",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "rates": [
+        5,
+        0.5,
+        6.25,
+        25
+      ],
+      "hour": 10
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-opus-4-7",
+      "tier": "standard",
+      "from": "2026-04-16",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "rates": [
+        5,
+        0.5,
+        6.25,
+        25
+      ],
+      "hour": 10
+    },
+    {
+      "provider": "anthropic",
+      "model": "claude-opus-4-8",
+      "tier": "standard",
+      "from": "2026-12-27",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "rates": [
+        5,
+        0.5,
+        6.25,
+        25
+      ],
+      "hour": 10
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "tier": "standard",
+      "from": "2026-12-26",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "rates": [
+        8,
+        0.4,
+        null,
+        40
+      ],
+      "threshold": 272000,
+      "scope": "request",
+      "long": [
+        16,
+        0.8,
+        null,
+        60
+      ],
+      "requires_write_counter": true
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "tier": "fast",
+      "from": "2026-12-26",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "rates": [
+        16,
+        0.8,
+        null,
+        80
+      ],
+      "threshold": 272000,
+      "scope": "request",
+      "long": [
+        32,
+        1.6,
+        null,
+        120
+      ],
+      "requires_write_counter": true
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.3-astra",
+      "tier": "batch",
+      "from": "2026-12-26",
+      "until": null,
+      "verified": "2026-12-27",
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "rates": [
+        4.0,
+        0.2,
+        null,
+        20.0
+      ],
+      "threshold": 272000,
+      "scope": "request",
+      "long": [
+        8.0,
+        0.4,
+        null,
+        30.0
+      ],
+      "requires_write_counter": true
+    }
+  ]
+}
