@@ -1,3 +1,5 @@
+import re
+
 from .common import Session, lines, timestamp, subtract, add
 
 
@@ -73,7 +75,11 @@ def compactions(path, s, anchors, written):
 
 
 def stops(s):
-    """An API error, such as a usage limit, ends the turn unless work carries on."""
+    """Settle events whose meaning depends on whether a request follows.
+
+    An API error, such as a usage limit, ends the turn unless work carries on.
+    Notice of a subagent whose report was already delivered may get no reply.
+    """
     events, s.events = s.events, []
     following = None
     for e in reversed(events):
@@ -81,6 +87,10 @@ def stops(s):
             if following == "request":
                 continue
             e["kind"] = "end"
+        elif e["kind"] == "notice":
+            if following != "request":
+                continue
+            following = e["kind"] = "start"
         elif e["kind"] in ("user", "start", "request"):
             following = e["kind"]
         s.events.append(e)
@@ -91,7 +101,7 @@ def read(path, s):
     state = None
     command = None
     anchors, written = {}, {}
-    handbacks = set()
+    handbacks, reported = set(), set()
     reporting = False
     for d in lines(path):
         k, t, m = d.get("type"), timestamp(d.get("timestamp")), d.get("message") or {}
@@ -130,10 +140,15 @@ def read(path, s):
                 s.emit("end" if stopped else "start", t)
             elif (d.get("origin") or {}).get("kind") == "peer":
                 # A subagent's report can wake the main session.
+                reported.update(re.findall(r'<agent-message from="([^"]+)"', text))
                 s.emit("start", t)
             if (d.get("origin") or {}).get("kind") == "auto-continuation":
                 # Claude Code resumed by itself once a usage limit reset.
                 s.emit("user", t, d.get("uuid"), marker=None, continuation=True)
+            elif (d.get("origin") or {}).get("kind") == "task-notification" and (
+                reported & set(re.findall(r"<task-id>([^<]+)</task-id>", text))
+            ):
+                s.emit("notice", t)
             elif text.startswith(("<local-command-stdout>", "<local-command-stderr>")):
                 # The preceding command, such as /login, ran locally: not a prompt.
                 s.events = [e for e in s.events if e is not command]

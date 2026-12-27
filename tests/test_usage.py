@@ -429,7 +429,8 @@ class TestUsage(unittest.TestCase):
         def at(sec):
             return f"2026-06-01T10:{sec // 60:02}:{sec % 60:02}Z"
 
-        usage = {"input_tokens": 1, "output_tokens": 1}
+        usage = {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 1,
+                 "cache_creation_input_tokens": 0, "service_tier": "standard"}
 
         def user(sec, content, **kw):
             return dict(type="user", timestamp=at(sec), uuid=f"u{sec}", cwd="/x", sessionId="main",
@@ -487,6 +488,25 @@ class TestUsage(unittest.TestCase):
             d = self.measure(path, "--harness", "claude", "--through-session-end")
             self.assertEqual(d["timing"]["active_seconds"], 220)
             self.assertEqual(d["timing"]["waiting_for_user_seconds"], 100)
+        report = '<agent-message from="0"> done'
+        for name, told, answered, status, active in [
+            ("notice", "0", False, "complete", 220),
+            ("notice answered", "0", True, "complete", 225),
+            ("notice of something else", "other", False, "partial", None),
+        ]:
+            with self.subTest(name):
+                folder = "case-" + name.replace(" ", "-")
+                (self.tmp / folder / "subagents").mkdir(parents=True)
+                rows = main(1) + [
+                    user(300, report, isMeta=True, origin=dict(kind="peer")),
+                    reply(320, "m3", stop="end_turn"),
+                    user(321, f"<task-notification> <task-id>{told}</task-id>", origin=dict(kind="task-notification")),
+                ] + ([reply(326, "m4", stop="end_turn")] if answered else [])
+                path = self.file([dict(r, sessionId=folder) for r in rows], folder + ".jsonl")
+                self.file(child("a", 10, 200), folder + "/subagents/agent-0.jsonl")
+                d = self.measure(path, "--harness", "claude", "--through-session-end")
+                self.assertEqual(d["accounting"]["status"], status, d["accounting"]["warnings"])
+                self.assertEqual(d["timing"]["active_seconds"], active)
         with self.subTest("log missing"):
             d = self.measure(self.file(main(1), "case-missing.jsonl"), "--harness", "claude", "--through-session-end")
             self.assertIsNone(d["timing"]["active_seconds"])
