@@ -71,8 +71,24 @@ def compactions(path, s, anchors, written):
         s.audit.append(["compaction summary not used", call[1]])
 
 
+def stops(s):
+    """An API error, such as a usage limit, ends the turn unless work carries on."""
+    events, s.events = s.events, []
+    following = None
+    for e in reversed(events):
+        if e["kind"] == "stop":
+            if following == "request":
+                continue
+            e["kind"] = "end"
+        elif e["kind"] in ("user", "request"):
+            following = e["kind"]
+        s.events.append(e)
+    s.events.reverse()
+
+
 def read(path, s):
     state = None
+    command = None
     anchors, written = {}, {}
     reporting = False
     for d in lines(path):
@@ -99,7 +115,21 @@ def read(path, s):
             results = [b for b in blocks if b.get("type") == "tool_result"]
             for b in results:
                 s.emit("result", t, b.get("tool_use_id"))
-            if (
+            text = (
+                content
+                if isinstance(content, str)
+                else "\n".join(b["text"] for b in blocks if b.get("type") == "text")
+            )
+            if (d.get("origin") or {}).get("kind") == "auto-continuation":
+                # Claude Code resumed by itself once a usage limit reset.
+                s.emit("user", t, d.get("uuid"), marker=None, continuation=True)
+            elif text.startswith(("<local-command-stdout>", "<local-command-stderr>")):
+                # The preceding command, such as /login, ran locally: not a prompt.
+                s.events = [e for e in s.events if e is not command]
+                command = None
+            elif "<command-name>/clear</command-name>" in text:
+                pass
+            elif (
                 not results
                 and not any(
                     d.get(a)
@@ -112,17 +142,15 @@ def read(path, s):
                 )
                 and not d.get("isSidechain")
             ):
-                s.user(
-                    t,
-                    d.get("uuid"),
-                    content
-                    if isinstance(content, str)
-                    else "\n".join(
-                        b["text"] for b in blocks if b.get("type") == "text"
-                    ),
-                )
+                count = len(s.events)
+                s.user(t, d.get("uuid"), text)
+                command = None
+                if len(s.events) > count and "<command-name>" in text:
+                    command = s.events[-1]
         if s.events and s.events[-1].get("marker") == "REPORT":
             reporting = True
+        if k == "assistant" and d.get("isApiErrorMessage"):
+            s.emit("stop", t)
         if k != "assistant" or m.get("model") == "<synthetic>":
             continue
         for b in blocks:
@@ -136,6 +164,7 @@ def read(path, s):
         if not key:
             s.emit("issue", t, reason="missing_request_id")
 
+    stops(s)
     compactions(path, s, anchors, written)
     if state and isinstance(state.get("modelUsage"), dict):
         expected = sum(x.get("outputTokens", 0) for x in state["modelUsage"].values())

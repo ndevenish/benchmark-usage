@@ -323,6 +323,57 @@ class TestUsage(unittest.TestCase):
         self.assertEqual(missing[:3], (plain, 1, "partial"))
         self.assertIn("compaction_usage_missing", missing[3])
 
+    def test_claude_usage_limit(self):
+        base = [json.loads(x) for x in (FIX / "claude.jsonl").read_text().splitlines()]
+
+        def at(minute):
+            return f"2026-06-01T00:{minute:02}:00Z"
+
+        def user(minute, text, **kw):
+            return dict(kw, type="user", uuid=f"u{minute}{text[:12]}",
+                        timestamp=at(minute), message=dict(content=text))
+
+        def reply(minute, read, stop):
+            # Lost cache is written again, all with the one-hour lifetime.
+            write = 60 - read
+            usage = dict(base[2]["message"]["usage"], cache_read_input_tokens=read,
+                         cache_creation_input_tokens=write,
+                         cache_creation=dict(ephemeral_1h_input_tokens=write))
+            return dict(base[2], requestId=f"r{minute}", timestamp=at(minute),
+                        message=dict(base[2]["message"], usage=usage, stop_reason=stop))
+
+        limit = dict(type="assistant", timestamp=at(3), isApiErrorMessage=True,
+                     error="rate_limit", message=dict(
+                         model="<synthetic>", stop_reason="stop_sequence",
+                         content=[dict(type="text", text="You've hit your limit")]))
+        login = [
+            user(30, "<command-name>/login</command-name>"),
+            user(30, "<local-command-stdout>Login successful</local-command-stdout>"),
+        ]
+        resumes = dict(
+            typed=[user(40, "continue")],
+            login=login + [user(40, "continue")],
+            automatic=[user(40, "Your claude.ai usage limit has reset.", isMeta=True,
+                            origin=dict(kind="auto-continuation"))],
+        )
+        for name, resume in resumes.items():
+            with self.subTest(name):
+                rows = [dict(base[0], timestamp=at(0)), reply(2, 50, "tool_use"), limit,
+                        *resume, reply(42, 0, "end_turn"),
+                        dict(base[3], timestamp=at(50))]
+                d = self.measure(self.file(rows, name + ".jsonl"), "--harness", "claude")
+                self.assertEqual(d["timing"]["active_seconds"], 300)
+                self.assertEqual(d["timing"]["waiting_for_user_seconds"], 37 * 60)
+                self.assertEqual(d["activity"]["manual_continuations"], 1)
+                self.assertEqual(d["activity"]["other_followups"], 0)
+                self.assertGreater(d["cost"]["continuation_cache_adjustment"], 0)
+                self.assertEqual(d["accounting"]["status"], "complete")
+        # An error that Claude Code retries by itself does not end the turn.
+        rows = [dict(base[0], timestamp=at(0)), reply(2, 50, "tool_use"), limit,
+                reply(5, 50, "end_turn"), dict(base[3], timestamp=at(50))]
+        d = self.measure(self.file(rows, "retry.jsonl"), "--harness", "claude")
+        self.assertEqual(d["timing"]["active_seconds"], 300)
+
     def test_no_overwrite(self):
         path = self.file(self.raw)
         original = path.read_bytes()
