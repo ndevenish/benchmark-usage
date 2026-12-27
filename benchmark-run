@@ -1,0 +1,117 @@
+#!/bin/bash
+# Run one benchmark attempt with nothing visible from earlier attempts.
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+usage: benchmark-run [--repo REPO] [--runs DIR] [--archive DIR] NAME -- COMMAND [ARGS...]
+
+Makes a new folder RUNS/NAME-N holding a clone of only the main branch and an
+empty Claude Code or Codex configuration, then starts COMMAND in the clone.
+When it exits, usage is measured from the transcript into usage.json.
+
+  --repo REPO     repository with PROMPT.md on main (default $BENCHMARK_REPO)
+  --runs DIR      where runs are made (default ~/runs)
+  --archive DIR   move the finished run here, so later runs cannot read it
+
+  benchmark-run opus-5.6-high -- claude --model claude-opus-5-6 --effort high
+  benchmark-run inkling-2-mini-medium -- ghcode --model inkling-2-mini --effort medium
+  benchmark-run gpt-6.3-astra-high -- codex -m gpt-6.3-astra
+
+In the session: log in if asked, paste the prompt (it is on the clipboard), and
+quit when the work is done. After a usage limit, send only: continue
+EOF
+}
+
+die() { echo "benchmark-run: $*" >&2; exit 1; }
+
+repo=${BENCHMARK_REPO:-}
+runs=$HOME/runs
+archive=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --repo) repo=${2:?}; shift 2 ;;
+        --runs) runs=${2:?}; shift 2 ;;
+        --archive) archive=${2:?}; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) die "unknown option $1" ;;
+        *) break ;;
+    esac
+done
+[ $# -ge 3 ] && [ "$2" = -- ] || { usage >&2; exit 2; }
+name=$1
+shift 2
+[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || die "NAME may only contain letters, digits, . _ -"
+[ -n "$repo" ] || die "give --repo or set BENCHMARK_REPO"
+[ -z "$archive" ] || [ -d "$archive" ] || die "no archive folder $archive"
+command -v "$1" >/dev/null || die "$1 not found"
+command -v benchmark-usage >/dev/null || die "benchmark-usage not found"
+
+case $(basename "$1") in
+    claude|ghcode) harness=claude ;;
+    codex) harness=codex ;;
+    *) die "COMMAND must be claude, ghcode or codex" ;;
+esac
+
+# Number after the highest existing attempt, including archived ones we can see.
+mkdir -p "$runs"
+chmod 700 "$runs"
+runs=$(cd "$runs" && pwd -P)
+n=1
+while [ -e "$runs/$name-$n" ] || { [ -n "$archive" ] && [ -e "$archive/$name-$n" ]; }; do
+    n=$((n + 1))
+done
+others=$(find "$runs" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+[ "$others" = 0 ] || echo "WARNING: $others other item(s) in $runs can be read by this run. Use --archive." >&2
+
+run=$runs/$name-$n
+mkdir "$run" "$run/config"
+# A path would be cloned with hard links; file:// copies only what main needs.
+[ -d "$repo" ] && repo=file://$(cd "$repo" && pwd -P)
+git clone -q --single-branch --no-tags --branch main "$repo" "$run/work"
+cd "$run/work"
+git remote remove origin
+rm -rf .git/logs
+[ "$(git for-each-ref --format='%(refname)')" = refs/heads/main ] || die "clone has more than main"
+head -1 PROMPT.md | grep -q '^\[BENCHMARK_START\]' || die "PROMPT.md must begin with [BENCHMARK_START]"
+
+unset CLAUDECODE CLAUDE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
+if [ $harness = claude ]; then
+    export CLAUDE_CONFIG_DIR=$run/config DISABLE_AUTOUPDATER=1
+    set -- "$@" --strict-mcp-config --no-chrome
+else
+    export CODEX_HOME=$run/config
+fi
+
+{
+    echo "name: $name"
+    echo "attempt: $n"
+    echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "command: $*"
+    echo "version: $("$1" --version 2>/dev/null | head -1)"
+    echo "commit: $(git rev-parse HEAD)"
+    echo "prompt_sha256: $(shasum -a 256 PROMPT.md | cut -d' ' -f1)"
+} > "$run/run.txt"
+cat "$run/run.txt"
+if command -v pbcopy >/dev/null; then
+    pbcopy < PROMPT.md
+    echo "The prompt is on the clipboard. Paste it in as the first message."
+fi
+
+"$@" || echo "benchmark-run: $1 exited with status $?" >&2
+
+echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$run/run.txt"
+# Outside the clone, so that it is never part of the game.
+if ! benchmark-usage --harness $harness --cwd "$run/work" --through-session-end \
+    --output "$run/usage.json" --audit "$run/usage.audit.json"; then
+    echo "WARNING: usage was not measured. The transcript is under $run/config." >&2
+fi
+
+if [ -n "$archive" ]; then
+    # Never keep logins with the results.
+    rm -f "$run/config/auth.json" "$run/config/.credentials.json"
+    chmod -R a+rX "$run"
+    mv "$run" "$archive/"
+    run=$archive/$name-$n
+fi
+echo "Run saved in $run"

@@ -19,6 +19,19 @@ python3 -m unittest discover -s tests
 
 JSON is the default. Output and audit files must be new. Errors exit nonzero. Partial and unavailable reports are valid JSON results. Check headline.complete and accounting.status before ranking. Never attach the private audit. It contains session and request IDs, bounds, duplicate and exclusion decisions, normalized operands, counters, intervals and price calculations. The public result restricts model names to recognized patterns and drops arbitrary metadata. Timestamps and public model names remain visible. This is local measurement, with no proof against deliberate tampering.
 
+## Isolated runs
+
+`benchmark-run` starts each attempt in a new clone holding only main, with an empty Claude Code or Codex configuration, and measures usage when the session exits. No reporting prompt is needed. See `benchmark-run --help`.
+
+An agent can read anything its user can, so run it as a separate macOS user. Hand over the task as a bundle, which holds only main and avoids git's ownership check:
+
+```sh
+git -C ~/GTP bundle create /Users/Shared/bench/task.bundle main
+benchmark-run --repo /Users/Shared/bench/task.bundle --archive /Users/Shared/bench/done NAME -- claude --model MODEL --effort LEVEL
+```
+
+Make the archive folder yours with mode 1733. The benchmark user can then add finished runs but not list them.
+
 ## Selection and boundaries
 
 Auto uses CODEX_THREAD_ID or CODEX_SESSION_ID, CLAUDE_SESSION_ID or OPENCODE_SESSION_ID when provided. Otherwise specify a session or a directory that resolves to one root. Multiple matches fail. Use --root with a harness to replace its storage root. Session selection by ID under the full root gives the best child coverage. Direct JSONL files are isolated except adjacent Claude subagent files.
