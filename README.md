@@ -4,7 +4,7 @@ Offline Python 3.9+ CLI. No runtime dependencies, inference, network access or t
 
 ## Quick start
 
-Use a fresh session per game. Start the generation message with `[BENCHMARK_START]` followed by whitespace and the task. Continue or revise in the same session. Send [the reporting prompt](REPORT.md) separately. The marker must be the first non-whitespace text of a genuine user message. Quoted lines, code fences, assistant text and tool results cannot trigger it. A literal marker pasted at the very start of a user message is indistinguishable from an instruction.
+Use a fresh session per game. Start the generation message with `[BENCHMARK_START]` followed by whitespace and the task. Continue or revise in the same session. Send the `[BENCHMARK_REPORT]` prompt separately, or use `benchmark-run`, which needs none. See [publishing](REPORT.md). The marker must be the first non-whitespace text of a genuine user message. Quoted lines, code fences, assistant text and tool results cannot trigger it. A literal marker pasted at the very start of a user message is indistinguishable from an instruction.
 
 ```sh
 ./benchmark-usage --session-file tests/fixtures/codex.jsonl

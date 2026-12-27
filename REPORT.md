@@ -1,9 +1,54 @@
+# Publishing a benchmark run
+
+Runs made with `benchmark-run` need no reporting prompt. Usage is measured into `usage.json` when the agent exits. Publish later, from a separate session, so that the agent being tested never sees other results.
+
+1. Finish all the runs, then `benchmark-stash restore`.
+2. Choose the run to publish for each model by a rule set beforehand, such as the median cost.
+3. In the benchmark repository, start a normal session and send the prompt below with RUN and BRANCH filled in. BRANCH is `<model-name>-<effort-level>`.
+
+```text
+Publish the benchmark run in RUN as BRANCH.
+
+Do not change, fix or improve the game.
+
+Check the rates in RUN/usage.json (benchmark-usage --print-pricing) against the
+provider's current official API pricing for the exact model, as they applied on
+the run date: tier, cache reads and writes, reasoning and long-context
+thresholds. If they are missing or outdated, save a corrected copy of the table
+with source URLs, verification date and a new numeric version, and measure again:
+
+  CLAUDE_CONFIG_DIR=RUN/config CODEX_HOME=RUN/config benchmark-usage \
+    --harness HARNESS --cwd RUN/work --through-session-end \
+    --pricing prices.json --output verified-usage.json
+
+Publish that table alongside the report. Never guess rates or edit the output
+JSON. If there is no official price, show the cost as unavailable.
+
+Commit the contents of RUN/work to a new branch named BRANCH. On results, add
+the game as BRANCH.html with external assets in BRANCH/, and the final report,
+unmodified, as BRANCH.usage.json. Add a linked card to index.html following the
+existing ones, with model, effort and a representative screenshot.
+
+Show four figures on the card: download size including game assets, active
+generation time, generated tokens including reasoning, and estimated
+uninterrupted API cost in USD (cost.benchmark_estimate). Put the observed API
+equivalent and continuation adjustment in the breakdown. Keep partial labels and
+warnings, and show unavailable for missing figures. Preserve existing
+submissions.
+
+Never commit anything from RUN/config, or usage.audit.json. They hold the
+transcript, private details and possibly a login.
+
+Show me the card before pushing.
+```
+
+## Runs made without benchmark-run
+
+Send this in the same session once the game is finished, then publish as above.
+
+```text
 [BENCHMARK_REPORT]
 
-Run `benchmark-usage --auto --require-report --output usage.json` in this session. See `benchmark-usage --help` if needed. Retry if the marker has not flushed. Select only this exact session.
-
-Check the pricing used by the tool (`benchmark-usage --print-pricing`) against the provider’s current official API pricing for each exact model. Verify the rates applicable on the run date, including tier, cache reads and writes, reasoning and long-context thresholds. If pricing is missing or outdated, save a local copy of the table, correct only verified rules, record source URLs, verification date and a new numeric version, and rerun with `--pricing prices.json --output verified-usage.json` and the same session and boundary flags. Keep any custom public pricing table alongside the report for reproducibility. Never guess rates, edit the output JSON or upload transcripts or audit files. If pricing cannot be verified, flag it and show cost as unavailable.
-
-Commit the game on its <model-name>-<effort-level> branch. On results, publish <branch>.html with external assets in <branch>/ and attach the final unmodified report as <branch>.usage.json. Add a linked card to index.html following existing conventions, with model, effort and a representative screenshot.
-
-Show four headline figures directly on the card — download size including game assets, active generation time, generated tokens including reasoning, and estimated uninterrupted API cost in USD (cost.benchmark_estimate). Use the shared formatter. Keep the observed API equivalent and estimated continuation adjustment in the hover, focus or tap breakdown. Preserve partial labels and warnings. Show unavailable for missing figures and continue publishing if accounting fails. Preserve existing submissions. Commit and push both branches.
+Run `benchmark-usage --auto --require-report --output usage.json` in this
+session. Retry if the marker has not been saved yet. Do nothing else.
+```
