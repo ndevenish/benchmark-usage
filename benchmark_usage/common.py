@@ -59,6 +59,7 @@ class Session:
     parent: str = None
     fork: str = None
     uncertain: bool = False
+    review: bool = False
     provider: str = None
     events: list = field(default_factory=list)
     audit: list = field(default_factory=list)

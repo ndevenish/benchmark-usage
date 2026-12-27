@@ -12,12 +12,15 @@ def metadata(path):
         if isinstance(agent, dict)
         else None
     )
+    # Only spawned agents name their parent in the source. Others, such as approval
+    # reviews, have it beside the thread's own ID.
     return Session(
         x.get("id", path.stem),
         x.get("cwd"),
         x.get("cli_version"),
-        parent,
+        parent or x.get("parent_thread_id"),
         x.get("forked_from_id"),
+        review=isinstance(agent, dict) and agent.get("other") == "guardian",
         provider=x.get("model_provider") or "openai",
     )
 

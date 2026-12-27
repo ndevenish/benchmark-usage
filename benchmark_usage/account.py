@@ -10,6 +10,7 @@ ADVISORY = {
     "child_cost_state_differs",
     "reference_pricing",
     "cache_reads_not_reported",
+    "approval_reviews_excluded",
 }
 
 
@@ -203,6 +204,11 @@ def measure(name, sessions, a, table):
             warn("child_crosses_start")
         if min(dated) < begin or (stop is not None and min(dated) >= stop):
             log.append(["excluded child", s.id])
+            continue
+        if s.review:
+            # The harness checking a command is not part of the work.
+            warn("approval_reviews_excluded")
+            log.append(["excluded approval reviews", s.id])
             continue
         if s.fork:
             childspans.append(None)

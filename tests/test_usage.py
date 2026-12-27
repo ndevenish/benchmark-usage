@@ -545,6 +545,30 @@ class TestUsage(unittest.TestCase):
         self.assertEqual(report["reasoning_effort"], "persistent")
         self.assertEqual(report["headline"]["value"], 30)
 
+    def test_codex_child_threads(self):
+        def child(id, source):
+            rows = json.loads(json.dumps(self.raw[:7]))
+            rows[0]["payload"].update(id=id, parent_thread_id="private", source={"subagent": source})
+            return rows
+
+        root = self.tmp / "sessions"
+        root.mkdir()
+        self.file(self.raw, "sessions/main.jsonl")
+        args = ["--harness", "codex", "--root", str(root)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.file(child("reviewer", {"other": "guardian"}), "sessions/reviewer.jsonl")
+            d = run(args)
+            self.assertEqual(d["headline"]["value"], 30)
+            self.assertTrue(d["headline"]["complete"])
+            self.assertEqual(d["cost"]["api_equivalent"], 0.00061)
+            self.assertEqual(d["activity"]["subagents"], 0)
+            self.assertEqual(d["accounting"]["warnings"], ["approval_reviews_excluded"])
+            for i, source in enumerate(["review", {"other": "helper"}]):
+                self.file(child(f"agent-{i}", source), f"sessions/agent-{i}.jsonl")
+            d = run(args)
+            self.assertEqual(d["activity"]["subagents"], 2)
+            self.assertEqual(d["headline"]["value"], 90)
+
     def test_astra_cost(self):
         self.raw[2]["payload"]["model"] = "gpt-6.3-astra"
         for row in self.raw:
