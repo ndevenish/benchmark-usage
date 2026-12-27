@@ -1,13 +1,17 @@
 import os
 import json
 from pathlib import Path
-from . import claude, codex, opencode
+from . import claude, codex, opencode, pi
+from .common import lines
+
+JSONL = dict(claude=claude, codex=codex, pi=pi)
 
 
 def discover(a):
     env = os.environ
     ids = {
-        h: env.get(h.upper() + "_SESSION_ID") for h in ("claude", "codex", "opencode")
+        h: env.get(h.upper() + "_SESSION_ID")
+        for h in ("claude", "codex", "opencode", "pi")
     }
     ids["codex"] = env.get("CODEX_THREAD_ID") or ids["codex"]
     h = a.harness
@@ -19,6 +23,9 @@ def discover(a):
             h = known[0]
     if not target and h and not (f or a.cwd or a.root):
         target = ids[h]
+        if h == "pi" and target and env.get("PI_SESSION_FILE"):
+            # Sessions can be stored anywhere, by a setting or an option.
+            f = Path(env["PI_SESSION_FILE"])
     if a.root and not h:
         raise ValueError("specify harness with root")
     roots = dict(
@@ -26,6 +33,10 @@ def discover(a):
         claude=Path(env.get("CLAUDE_CONFIG_DIR", "~/.claude")) / "projects",
         opencode=Path(env.get("XDG_DATA_HOME", "~/.local/share"))
         / "opencode/opencode.db",
+        pi=Path(
+            env.get("PI_CODING_AGENT_SESSION_DIR")
+            or Path(env.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "sessions"
+        ),
     )
     candidates = []
     for name, root in roots.items():
@@ -56,17 +67,15 @@ def discover(a):
                         )
                     )
         else:
-            adapter = codex if name == "codex" else claude
+            adapter = JSONL[name]
             paths = [root] if root.is_file() else root.rglob("*.jsonl")
             if f and root.suffix == ".jsonl" and name == "claude":
                 paths = [root, *(root.parent / root.stem / "subagents").glob("*.jsonl")]
             for path in paths:
                 if not h and f:
-                    from .common import lines
-
-                    if path.suffix != ".jsonl" or (
-                        next(lines(path), {}).get("type") == "session_meta"
-                    ) != (name == "codex"):
+                    first = next(lines(path), {}).get("type")
+                    kind = dict(session_meta="codex", session="pi").get(first, "claude")
+                    if path.suffix != ".jsonl" or kind != name:
                         continue
                 s = adapter.metadata(path)
                 candidates.append(

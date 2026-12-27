@@ -41,6 +41,7 @@ DEFAULTS = """\
 ~/.codex/session_index.jsonl
 ~/.codex/*.sqlite*
 ~/.codex/log
+~/.pi/agent/sessions
 """
 
 
@@ -169,7 +170,7 @@ def attached(secret):
 
 def idle():
     """An agent that is still running would keep writing to its log."""
-    for name in ("claude", "codex"):
+    for name in ("claude", "codex", "pi"):
         found = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
         if found:
             raise Problem(f"{name} is running (process {', '.join(found)}). Quit it first.")

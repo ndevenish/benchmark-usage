@@ -8,7 +8,8 @@ usage: benchmark-run [--repo REPO] [--runs DIR] [--archive DIR] [--allow-leftove
                      NAME -- COMMAND [ARGS...]
 
 Makes a new folder RUNS/NAME-TIME holding a clone of only the main branch and an
-empty Claude Code or Codex configuration, then starts COMMAND in the clone.
+empty Claude Code, Codex or pi configuration, then starts COMMAND in the clone.
+Only pi's models.json is copied in, as it defines any local models.
 When it exits, usage is measured from the transcript into usage.json.
 
   --repo REPO     repository with PROMPT.md on main (default $BENCHMARK_REPO)
@@ -20,6 +21,7 @@ When it exits, usage is measured from the transcript into usage.json.
   benchmark-run opus-5.6-high -- claude --model claude-opus-5-6 --effort high
   benchmark-run inkling-2-mini-medium -- ghcode --model inkling-2-mini --effort medium
   benchmark-run gpt-6.3-astra-high -- codex -m gpt-6.3-astra
+  benchmark-run qwen3.8-27b-medium-pi -- pi --model qwen3.8-27b --thinking medium
 
 In the session: log in if asked, paste the prompt (it is on the clipboard), and
 quit when the work is done. After a usage limit, send only: continue
@@ -56,7 +58,8 @@ command -v benchmark-usage >/dev/null || die "benchmark-usage not found"
 case $(basename "$1") in
     claude|ghcode) harness=claude ;;
     codex) harness=codex ;;
-    *) die "COMMAND must be claude, ghcode or codex" ;;
+    pi) harness=pi ;;
+    *) die "COMMAND must be claude, ghcode, codex or pi" ;;
 esac
 
 if ! "$tools/benchmark-stash" check >&2; then
@@ -83,9 +86,14 @@ rm -rf .git/logs
 head -1 PROMPT.md | grep -q '^\[BENCHMARK_START\]' || die "PROMPT.md must begin with [BENCHMARK_START]"
 
 unset CLAUDECODE CLAUDE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
+unset PI_SESSION_ID PI_SESSION_FILE PI_CODING_AGENT_SESSION_DIR
 if [ $harness = claude ]; then
     export CLAUDE_CONFIG_DIR=$run/config DISABLE_AUTOUPDATER=1
     set -- "$@" --strict-mcp-config --no-chrome
+elif [ $harness = pi ]; then
+    models=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json
+    [ ! -f "$models" ] || install -m 600 "$models" "$run/config/models.json"
+    export PI_CODING_AGENT_DIR=$run/config PI_SKIP_VERSION_CHECK=1
 else
     export CODEX_HOME=$run/config
 fi
@@ -114,8 +122,8 @@ if ! benchmark-usage --harness $harness --cwd "$run/work" --through-session-end 
 fi
 
 if [ -n "$archive" ]; then
-    # Never keep logins with the results.
-    rm -f "$run/config/auth.json" "$run/config/.credentials.json"
+    # Never keep logins with the results. pi's models.json can hold API keys.
+    rm -f "$run/config/auth.json" "$run/config/.credentials.json" "$run/config/models.json"
     chmod -R a+rX "$run"
     mv "$run" "$archive/"
     run=$archive/$name-$n

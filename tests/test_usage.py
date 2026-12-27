@@ -1,10 +1,12 @@
 import contextlib
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from benchmark_usage.__main__ import run
 
 FIX = Path(__file__).parent / "fixtures"
@@ -583,3 +585,179 @@ class TestUsage(unittest.TestCase):
             self.assertEqual(d['cost']['continuation_cache_adjustment'], savings)
             self.assertAlmostEqual(d['cost']['benchmark_estimate'], .00131-savings)
             self.assertEqual(d['tokens']['input_uncached'],160)
+
+    def pi(self, *entries, name="pi.jsonl", start=0, **header):
+        """A pi session from (second, entry) pairs."""
+        def at(second):
+            return f"2026-12-27T10:{second // 60:02}:{second % 60:02}.000Z"
+
+        rows = [dict(dict(type="session", version=3, id="pi-id", cwd="/x"),
+                     timestamp=at(start), **header)]
+        for n, (second, entry) in enumerate(entries):
+            rows.append(dict(dict(type="message", id=f"e{n}", parentId=f"e{n - 1}" if n else None),
+                             timestamp=at(second), **entry))
+        return self.file(rows, name)
+
+    def pi_usage(self, output=20, reasoning=5, cost=0, **kw):
+        u = dict(dict(input=10, output=output, cacheRead=60, cacheWrite=0, reasoning=reasoning), **kw)
+        total = u["input"] + u["output"] + u["cacheRead"] + u["cacheWrite"]
+        return dict(u, totalTokens=total, cost=dict(total=cost, totalFromProvider=False))
+
+    def pi_user(self, text):
+        return dict(message=dict(role="user", content=[dict(type="text", text=text)]))
+
+    def pi_reply(self, *tools, stop=None, usage=None, text="private", **kw):
+        content = [dict(type="text", text=text)] if text else []
+        content += [dict(type="toolCall", id=t, name=t.split(":")[0]) for t in tools]
+        return dict(message=dict(dict(
+            role="assistant", content=content, provider="local-llm", model="qwen3.8-27b",
+            thinkingLevel="medium", usage=self.pi_usage() if usage is None else usage,
+            stopReason=stop or ("toolUse" if tools else "stop")), **kw))
+
+    def pi_result(self, call, **kw):
+        return dict(message=dict(role="toolResult", toolCallId=call, content=[], **kw))
+
+    def test_pi(self):
+        f = self.pi(
+            (0, self.pi_user("[BENCHMARK_START] private")),
+            (5, self.pi_reply("bash:1")), (8, self.pi_result("bash:1")),
+            (10, self.pi_reply()), (60, self.pi_user("[BENCHMARK_REPORT]")),
+            (65, self.pi_reply("bash:2")))
+        d = self.measure(f)
+        self.assertEqual(d["harness"], "pi")
+        self.assertEqual(list(d["tokens"].values()), [20, 120, 0, 140, 30, 10, 40, 180])
+        self.assertEqual((d["model"], d["reasoning_effort"]), ("qwen3.8-27b", "medium"))
+        self.assertEqual(d["timing"]["active_seconds"], 10)
+        self.assertEqual(d["timing"]["tool_seconds"], 3)
+        self.assertEqual(d["activity"]["tool_calls"], 1)
+        self.assertEqual(d["accounting"]["status"], "complete")
+        self.assertEqual(d["accounting"]["warnings"], ["reference_pricing"])
+        self.assertAlmostEqual(d["cost"]["benchmark_estimate"], (20 * .15 + 120 * .0375 + 40 * 1.875) / 1e6, 12)
+        self.assertIsNone(d["cost"]["harness_reported"])
+        self.assertNotIn("private", json.dumps(d))
+
+    def test_pi_discovery(self):
+        f = self.pi((0, self.pi_user("go")), (5, self.pi_reply()), (9, self.pi_user("[BENCHMARK_REPORT]")),
+                    name="elsewhere.jsonl")
+        home = self.tmp / "home"
+        (home / "sessions/--x--").mkdir(parents=True)
+        (home / "sessions/--x--/a.jsonl").write_bytes(f.read_bytes())
+        clean = {k: v for k, v in os.environ.items() if not k.endswith(("_SESSION_ID", "_THREAD_ID"))}
+        home, lost = str(home), str(self.tmp / "none")
+        for env, args in [
+            (dict(PI_CODING_AGENT_DIR=home), ["--harness", "pi", "--session", "pi-id"]),
+            (dict(PI_CODING_AGENT_DIR=home), ["--harness", "pi", "--cwd", "/x"]),
+            (dict(PI_CODING_AGENT_SESSION_DIR=home + "/sessions"), ["--harness", "pi", "--cwd", "/x"]),
+            (dict(PI_CODING_AGENT_DIR=home, PI_SESSION_ID="pi-id"), ["--auto"]),
+            (dict(PI_CODING_AGENT_DIR=lost, PI_SESSION_ID="pi-id", PI_SESSION_FILE=str(f)), ["--auto"]),
+        ]:
+            with self.subTest(args, env=env), mock.patch.dict(os.environ, {**clean, **env}, clear=True):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(run(args)["headline"]["value"], 20)
+
+    def test_pi_paid_models(self):
+        writes = dict(cacheWrite=100, cacheWrite1h=40)
+        opus = dict(provider="anthropic", model="claude-opus-5-6")
+        for kw, usage, model, cost in [
+            (opus, writes, "claude-opus-5-6", (10 * 4 + 60 * .2 + 60 * 5 + 40 * 8 + 20 * 20) / 1e6),
+            (dict(opus, responseModel="claude-opus-5-6-20261223"), {}, "claude-opus-5-6",
+             (10 * 4 + 60 * .2 + 20 * 20) / 1e6),
+            (dict(opus, responseModel="claude-opus-4-8"), {}, "claude-opus-4-8",
+             (10 * 5 + 60 * .5 + 20 * 25) / 1e6),
+            (dict(provider="openai-codex", model="gpt-5.4"), {}, "gpt-5.4",
+             (10 * 2.5 + 60 * .25 + 20 * 15) / 1e6),
+            # A paid host is not given another host's price.
+            (dict(provider="someone"), {}, "qwen3.8-27b", None),
+        ]:
+            with self.subTest(kw):
+                f = self.pi((0, self.pi_user("go")),
+                            (5, self.pi_reply(usage=self.pi_usage(cost=.5, **usage), **kw)))
+                d = self.measure(f, "--through-session-end")
+                self.assertEqual(d["model"], model)
+                self.assertEqual(d["cost"]["harness_reported"], .5)
+                self.assertIsNone(d["cost"]["provider_reported"])
+                if cost is None:
+                    self.assertIsNone(d["cost"]["api_equivalent"])
+                else:
+                    self.assertAlmostEqual(d["cost"]["api_equivalent"], cost, 12)
+
+    def test_pi_unreported_counters(self):
+        think = [dict(type="thinking", thinking="private"), dict(type="text", text="private")]
+        for usage, output, reasoning, status in [
+            (self.pi_usage(reasoning=0), 20, None, "complete"),
+            (self.pi_usage(0, 0, input=0, cacheRead=0), None, None, "unavailable"),
+        ]:
+            f = self.pi((0, self.pi_user("go")), (5, self.pi_reply(usage=usage, content=think)))
+            d = self.measure(f, "--through-session-end")
+            self.assertEqual(d["tokens"]["output_total"], output)
+            self.assertEqual(d["tokens"]["output_reasoning"], reasoning)
+            self.assertEqual(d["accounting"]["status"], status)
+
+    def test_pi_errors(self):
+        none = self.pi_usage(0, 0, input=0, cacheRead=0)
+        refused = self.pi_reply(stop="error", usage=none, text=None)
+        begin = [(0, self.pi_user("go")), (5, self.pi_reply("bash:1")), (6, self.pi_result("bash:1"))]
+        for name, rest, active, status in [
+            ("retried", [(7, refused), (20, self.pi_reply())], 20, "complete"),
+            ("usage limit", [(7, refused), (100, self.pi_user("continue")), (110, self.pi_reply())], 17, "complete"),
+            ("interrupted", [(7, self.pi_reply(stop="aborted")), (100, self.pi_user("continue")),
+                             (110, self.pi_reply())], 17, "partial"),
+        ]:
+            with self.subTest(name):
+                d = self.measure(self.pi(*begin, *rest), "--through-session-end")
+                self.assertEqual(d["timing"]["active_seconds"], active)
+                self.assertEqual(d["accounting"]["status"], status)
+                self.assertEqual(d["activity"]["manual_continuations"], int(active == 17))
+
+    def test_pi_summaries_and_warming(self):
+        def compaction(**kw):
+            return dict(type="compaction", summary="[BENCHMARK_REPORT]", **kw)
+
+        usage = self.pi_usage(7, 0)
+        chosen = dict(type="model_change", provider="local-llm", modelId="qwen3.8-27b")
+        warm = dict(type="usage", kind="cache_warm", provider="local-llm", model="qwen3.8-27b",
+                    usage=self.pi_usage(1, 0, input=0))
+        begin = [(0, chosen), (0, self.pi_user("[BENCHMARK_START] go")), (5, self.pi_reply("bash:1")), (6, self.pi_result("bash:1"))]
+        for name, rest, output, active, status in [
+            ("while working", [(20, compaction(usage=usage)), (30, self.pi_reply())], 47, 30, "complete"),
+            ("overflow", [(7, self.pi_reply(stop="length")), (20, compaction(usage=usage)),
+                          (30, self.pi_reply())], 67, 30, "complete"),
+            ("when done", [(30, self.pi_reply()), (50, compaction(usage=usage))], 47, 30, "complete"),
+            ("warming", [(10, warm), (30, self.pi_reply()), (300, warm)], 42, 30, "complete"),
+            ("branch", [(30, self.pi_reply()), (50, dict(type="branch_summary", usage=usage)),
+                        (60, self.pi_user("other")), (70, self.pi_reply())], 67, 40, "complete"),
+            ("unknown usage", [(20, compaction()), (30, self.pi_reply())], 40, 30, "partial"),
+        ]:
+            with self.subTest(name):
+                d = self.measure(self.pi(*begin, *rest), "--through-session-end")
+                self.assertEqual(d["headline"]["value"], output)
+                self.assertEqual(d["timing"]["active_seconds"], active)
+                self.assertEqual(d["accounting"]["status"], status, d["accounting"]["warnings"])
+                if status == "complete":
+                    self.assertEqual(d["model"], "qwen3.8-27b")
+                    self.assertTrue(d["cost"]["complete"])
+
+    def test_pi_extensions(self):
+        def case(*rest):
+            return self.measure(self.pi((0, self.pi_user("go")), *rest), "--through-session-end")
+
+        custom = dict(type="custom_message", content="[BENCHMARK_REPORT]")
+        d = case((10, self.pi_reply()), (100, custom), (105, self.pi_reply()), (110, custom))
+        self.assertEqual(d["timing"]["active_seconds"], 15)
+        self.assertEqual(d["activity"]["other_followups"], 0)
+        for kw, value, warning in [({}, 40, "missing_agent_records"),
+                                   (dict(usage=self.pi_usage(100)), 140, "aggregate_only")]:
+            d = case((5, self.pi_reply("subagent:1")), (50, self.pi_result("subagent:1", **kw)), (60, self.pi_reply()))
+            self.assertEqual(d["headline"]["value"], value)
+            self.assertEqual(d["accounting"]["status"], "partial")
+            self.assertEqual({"missing_agent_records", "aggregate_only"} & set(d["accounting"]["warnings"]), {warning})
+
+    def test_pi_fork(self):
+        entries = [(0, self.pi_user("go")), (5, self.pi_reply()), (100, self.pi_user("more")), (110, self.pi_reply())]
+        f = self.pi(*entries, start=50, parentSession="/x/a.jsonl")
+        self.assertIn("uncertain_start", self.measure(f, "--through-session-end")["accounting"]["warnings"])
+        d = self.measure(f, "--start-id", "e2", "--through-session-end")
+        self.assertEqual((d["headline"]["value"], d["accounting"]["status"]), (20, "complete"))
+        # A new session can name its parent without copying anything.
+        d = self.measure(self.pi(*entries[:2], parentSession="/x/a.jsonl"), "--through-session-end")
+        self.assertEqual(d["accounting"]["status"], "complete")

@@ -22,6 +22,20 @@ Read `$XDG_DATA_HOME/opencode/opencode.db` (default ~/.local/share/opencode/open
 
 [OpenCode repository](https://github.com/anomalyco/opencode) · [CLI](https://opencode.ai/docs/cli/)
 
+## pi
+
+Search `$PI_CODING_AGENT_SESSION_DIR`, or else sessions under `$PI_CODING_AGENT_DIR` (default ~/.pi/agent), for session JSONL. A sessionDir setting is not read, so use --root. Count every assistant message once by entry ID, on abandoned /tree branches too, since that work was done. Input excludes cache reads and writes and output includes reasoning. An entry's own timestamp is when the reply finished, the one inside the message is when it was requested. pi does not record its version, so harness_version is null.
+
+pi starts all counters at zero. A reply with no tokens at all is therefore taken as missing usage, and zero reasoning tokens next to visible thinking as an unknown split. Unreported cache reads or writes cannot be told from none. Service tiers are not recorded, so standard rates are assumed.
+
+Summaries for compaction and branches are counted from their own usage and attributed to the model in use. One made in two parts counts as one request. Cache warming requests are counted, as in pi's own totals, including those sent while idle. Neither extends the timing when it happens after the final answer. Usage reported by a tool is counted, but without a model or number of requests, which makes the report partial. pi has no subagents of its own. Calls to an extension tool named subagent, agent or task without usage add missing_agent_records.
+
+Refused requests, such as at a usage limit, have no usage and end the active interval unless pi retries. Interrupted ones can be missing tokens and make the report partial. A session made by /fork or /clone starts with a copy of earlier entries, so set the start explicitly.
+
+openai-codex is priced as openai. A provider for which pi has no price, such as a local server in models.json, is treated as local, so reference rules apply. The reported model is the one that answered, if a provider fell back to another.
+
+[Session format](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)
+
 ## Coverage and timing
 
 All adapters count recorded inference including tool context and summaries. There is no separate token charge for unsubmitted tool output. Missing requests, background work, hidden retries, detached agents, inherited records without IDs and unflushed data cannot always be detected. Unknown layouts may fail or produce partial results. Version strings alone do not establish compatibility. Activity counts are observed events. Continuations match continue, resume, keep going or go on, optionally prefixed by please and ending in a period or exclamation mark. Other user turns after the first count as follow-ups.
@@ -40,7 +54,7 @@ Models served locally have no price of their own. Rules marked reference give th
 
 ## Local verification
 
-Checked real records from all three harnesses without copying transcripts. Three Codex 0.180.0 rollouts matched final thread input and output counters, including a 419-response rollout. Three OpenCode 1.18.3 and 1.14.28 sessions matched all five stored session components. Claude Code 2.1.35x transcripts parsed and repeated blocks collapsed, but sampled nonempty cost-state totals differed from message sums. Claude completeness remains unverified. Historical counter resets, explicit resumptions, fork boundaries, parallel attribution and price cases are fixture-tested. No live benchmark submission or invoice reconciliation was performed.
+Checked real records from Codex, OpenCode and Claude Code without copying transcripts. Three Codex 0.180.0 rollouts matched final thread input and output counters, including a 419-response rollout. Three OpenCode 1.18.3 and 1.14.28 sessions matched all five stored session components. Claude Code 2.1.35x transcripts parsed and repeated blocks collapsed, but sampled nonempty cost-state totals differed from message sums. Claude completeness remains unverified. pi 1.12.0 sessions on a local model, including a benchmark-run, --auto from inside pi and a manual compaction, matched the sums of their recorded usage. Paid providers, retries and extensions in pi are only fixture-tested. Historical counter resets, explicit resumptions, fork boundaries, parallel attribution and price cases are fixture-tested. No live benchmark submission or invoice reconciliation was performed.
 
 [Astra pricing](https://developers.openai.com/api/docs/models/gpt-6.3-astra) uses per-request thresholds. Table coverage starts 2026-12-26 for the benchmark, assuming the verified rates applied the preceding day. Positive or unknown cache writes leave the estimate incomplete because retention is unknown.
 

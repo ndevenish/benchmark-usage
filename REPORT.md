@@ -17,8 +17,9 @@ the run date: tier, cache reads and writes, reasoning and long-context
 thresholds. If they are missing or outdated, save a corrected copy of the table
 with source URLs, verification date and a new numeric version, and measure again:
 
-  CLAUDE_CONFIG_DIR=RUN/config CODEX_HOME=RUN/config benchmark-usage \
-    --harness HARNESS --cwd RUN/work --through-session-end \
+  CLAUDE_CONFIG_DIR=RUN/config CODEX_HOME=RUN/config \
+    PI_CODING_AGENT_DIR=RUN/config benchmark-usage --harness HARNESS \
+    --cwd RUN/work --through-session-end \
     --pricing prices.json --output verified-usage.json
 
 Publish that table alongside the report. Never guess rates or edit the output

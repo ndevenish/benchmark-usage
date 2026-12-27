@@ -87,7 +87,8 @@
       "enum": [
         "claude",
         "codex",
-        "opencode"
+        "opencode",
+        "pi"
       ]
     },
     "harness_version": {

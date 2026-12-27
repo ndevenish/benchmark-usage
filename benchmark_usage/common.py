@@ -118,3 +118,27 @@ class Session:
             tokens=dict(zip(FIELDS, values)),
             **kw,
         )
+
+
+def stops(s):
+    """Settle events whose meaning depends on whether a request follows.
+
+    An API error, such as a usage limit, ends the turn unless work carries on.
+    Notice of a subagent whose report was already delivered may get no reply.
+    Side requests, such as summaries, are not a reply.
+    """
+    events, s.events = s.events, []
+    following = None
+    for e in reversed(events):
+        if e["kind"] == "stop":
+            if following == "request":
+                continue
+            e["kind"] = "end"
+        elif e["kind"] == "notice":
+            if following != "request":
+                continue
+            following = e["kind"] = "start"
+        elif e["kind"] in ("user", "start", "request") and not e.get("side"):
+            following = e["kind"]
+        s.events.append(e)
+    s.events.reverse()

@@ -326,7 +326,11 @@ def measure(name, sessions, a, table):
     ends = [
         e["t"]
         for e in selected
-        if e["t"] is not None and e["kind"] in ("end", "result", "request", "compact")
+        if e["t"] is not None
+        and e["kind"] in ("end", "result", "request", "compact")
+        # pi can compact, or keep its cache warm, after the work is done.
+        and not e.get("idle")
+        and not (e["kind"] == "request" and e.get("side"))
     ]
     last = max(ends, default=None)
     wall = last - begin if None not in (last, begin) and last >= begin else None
@@ -439,6 +443,7 @@ def measure(name, sessions, a, table):
                 "codex": "responses_or_deltas",
                 "claude": "request_usage",
                 "opencode": "message_usage",
+                "pi": "message_usage",
             }[name],
             boundary_method=left + "/" + right,
             warnings=sorted(warnings),

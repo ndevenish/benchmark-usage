@@ -1,6 +1,6 @@
 import re
 
-from .common import Session, lines, timestamp, subtract, add
+from .common import Session, lines, stops, timestamp, subtract, add
 
 
 def metadata(path):
@@ -72,29 +72,6 @@ def compactions(path, s, anchors, written):
         s.events.append(e)
     for call in calls:
         s.audit.append(["compaction summary not used", call[1]])
-
-
-def stops(s):
-    """Settle events whose meaning depends on whether a request follows.
-
-    An API error, such as a usage limit, ends the turn unless work carries on.
-    Notice of a subagent whose report was already delivered may get no reply.
-    """
-    events, s.events = s.events, []
-    following = None
-    for e in reversed(events):
-        if e["kind"] == "stop":
-            if following == "request":
-                continue
-            e["kind"] = "end"
-        elif e["kind"] == "notice":
-            if following != "request":
-                continue
-            following = e["kind"] = "start"
-        elif e["kind"] in ("user", "start", "request"):
-            following = e["kind"]
-        s.events.append(e)
-    s.events.reverse()
 
 
 def read(path, s):

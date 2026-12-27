@@ -12,6 +12,7 @@ Use a fresh session per game. Start the generation message with `[BENCHMARK_STAR
 ./benchmark-usage --harness codex --session SESSION_ID --json
 ./benchmark-usage --harness claude --session-file PATH --audit local.audit.json
 ./benchmark-usage --harness opencode --session SESSION_ID --root /path/to/opencode.db
+./benchmark-usage --harness pi --session SESSION_ID
 ./benchmark-usage --harness claude --cwd "$PWD" --start-id FIRST --end-id REPORT
 ./benchmark-usage --session-file export.json --start-time 2026-06-01T00:00:00Z --end-time 2026-06-01T01:00:00Z
 python3 -m unittest discover -s tests
@@ -21,7 +22,7 @@ JSON is the default. Output and audit files must be new. Errors exit nonzero. Pa
 
 ## Isolated runs
 
-`benchmark-run` starts each attempt in a new clone holding only main, with an empty Claude Code or Codex configuration, and measures usage when the session exits. No reporting prompt is needed. It refuses to start while `benchmark-stash check` finds earlier runs that the agent could read.
+`benchmark-run` starts each attempt in a new clone holding only main, with an empty Claude Code, Codex or pi configuration, and measures usage when the session exits. For pi, models.json is copied in, since it defines local models. No reporting prompt is needed. It refuses to start while `benchmark-stash check` finds earlier runs that the agent could read.
 
 `benchmark-stash hide` moves those into an encrypted disk image and `restore` moves them back. Originals are only removed once the copies have been read back and compared. Restore never overwrites anything. There is no way back without the passphrase. List what to hide in `~/.config/benchmark-usage/stash-paths`, one path per line, with ~ and wildcards allowed.
 
@@ -37,7 +38,7 @@ benchmark-stash restore                           # when all are done
 
 ## Selection and boundaries
 
-Auto uses CODEX_THREAD_ID or CODEX_SESSION_ID, CLAUDE_SESSION_ID or OPENCODE_SESSION_ID when provided. Otherwise specify a session or a directory that resolves to one root. Multiple matches fail. Use --root with a harness to replace its storage root. Session selection by ID under the full root gives the best child coverage. Direct JSONL files are isolated except adjacent Claude subagent files.
+Auto uses CODEX_THREAD_ID or CODEX_SESSION_ID, CLAUDE_SESSION_ID or OPENCODE_SESSION_ID, or PI_SESSION_ID with PI_SESSION_FILE, when provided. Otherwise specify a session or a directory that resolves to one root. Multiple matches fail. Use --root with a harness to replace its storage root. Session selection by ID under the full root gives the best child coverage. Direct JSONL files are isolated except adjacent Claude subagent files.
 
 Start is inclusive and end exclusive. IDs select user or request records. Timestamps need a UTC offset. A report marker caps the window even with an explicit later end. Without a start marker the tool uses the first user message and flags ambiguous follow-ups. Multiple starts need explicit selection. For historical data use IDs, dates, --before-current-prompt (last recorded user, flagged for verification), or --through-session-end only for generation-only archives. Otherwise an unconfirmed end is partial. With --require-report retry after storage flushes if the marker is missing. JSONL reads stop at the initial byte length. Malformed records inside the window flag incomplete coverage. SQLite uses a read-only transaction including committed WAL data.
 

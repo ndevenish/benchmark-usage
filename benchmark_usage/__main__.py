@@ -22,13 +22,13 @@ If the marker hasn't been saved yet, wait briefly and retry. For an unmarked
 reporting prompt, replace --require-report with --before-current-prompt only
 if the latest saved user message is the reporting request. If automatic
 selection is ambiguous, replace --auto with --harness NAME --session ID
-(claude, codex or opencode) or --session-file PATH for your exact transcript.
+(claude, codex, opencode or pi) or --session-file PATH for your exact transcript.
 Never guess by recency. Attach the new usage.json unchanged, including any
 warnings. Keep transcripts and audit files private.""",
     )
     g = p.add_mutually_exclusive_group()
     g.add_argument("--auto", action="store_true")
-    g.add_argument("--harness", choices=["codex", "claude", "opencode"])
+    g.add_argument("--harness", choices=["codex", "claude", "opencode", "pi"])
     p.add_argument("--session")
     for k in ["root", "cwd", "session-file", "audit", "output"]:
         p.add_argument("--" + k, type=Path)
