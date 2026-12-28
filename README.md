@@ -22,7 +22,9 @@ JSON is the default. Output and audit files must be new. Errors exit nonzero. Pa
 
 ## Isolated runs
 
-`benchmark-run` starts each attempt in a new clone holding only main, with an empty Claude Code, Codex or pi configuration, and measures usage when the session exits. For pi, models.json is copied in, since it defines local models. No reporting prompt is needed. It refuses to start while `benchmark-stash check` finds earlier runs that the agent could read.
+`benchmark-run` starts each attempt in a new clone holding only main, with an empty Claude Code, Codex, pi or OpenCode configuration, and measures usage when the session exits. For pi, models.json is copied in, since it defines local models. OpenCode gets its own XDG config, data and state folders, which programs started by the agent also see, and does not read Claude Code's skills and instructions. Give its API key in the environment, as in `OPENROUTER_API_KEY=... benchmark-run NAME -- opencode --model openrouter/deepseek/deepseek-v4.1-flash`. The full screen interface of OpenCode 2 has no --model, so benchmark-run turns that into a setting. No reporting prompt is needed. It refuses to start while `benchmark-stash check` finds earlier runs that the agent could read.
+
+Hiding OpenCode's database also hides the logins in it until it is restored. Stop its background server first with `opencode service stop`.
 
 `benchmark-stash hide` moves those into an encrypted disk image and `restore` moves them back. Originals are only removed once the copies have been read back and compared. Restore never overwrites anything. There is no way back without the passphrase. List what to hide in `~/.config/benchmark-usage/stash-paths`, one path per line, with ~ and wildcards allowed.
 

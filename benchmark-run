@@ -8,7 +8,7 @@ usage: benchmark-run [--repo REPO] [--runs DIR] [--archive DIR] [--allow-leftove
                      NAME -- COMMAND [ARGS...]
 
 Makes a new folder RUNS/NAME-TIME holding a clone of only the main branch and an
-empty Claude Code, Codex or pi configuration, then starts COMMAND in the clone.
+empty Claude Code, Codex, pi or OpenCode configuration, then starts COMMAND in the clone.
 Only pi's models.json is copied in, as it defines any local models.
 When it exits, usage is measured from the transcript into usage.json.
 
@@ -22,6 +22,8 @@ When it exits, usage is measured from the transcript into usage.json.
   benchmark-run inkling-2-mini-medium -- ghcode --model inkling-2-mini --effort medium
   benchmark-run gpt-6.3-astra-high -- codex -m gpt-6.3-astra
   benchmark-run qwen3.8-27b-medium-pi -- pi --model qwen3.8-27b --thinking medium
+  OPENROUTER_API_KEY=... benchmark-run deepseek-v4.1-flash-high -- \
+      opencode --model 'openrouter/deepseek/deepseek-v4.1-flash#high'
 
 In the session: log in if asked, paste the prompt (it is on the clipboard), and
 quit when the work is done. After a usage limit, send only: continue
@@ -59,7 +61,8 @@ case $(basename "$1") in
     claude|ghcode) harness=claude ;;
     codex) harness=codex ;;
     pi) harness=pi ;;
-    *) die "COMMAND must be claude, ghcode, codex or pi" ;;
+    opencode) harness=opencode ;;
+    *) die "COMMAND must be claude, ghcode, codex, pi or opencode" ;;
 esac
 
 if ! "$tools/benchmark-stash" check >&2; then
@@ -87,6 +90,7 @@ head -1 PROMPT.md | grep -q '^\[BENCHMARK_START\]' || die "PROMPT.md must begin 
 
 unset CLAUDECODE CLAUDE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
 unset PI_SESSION_ID PI_SESSION_FILE PI_CODING_AGENT_SESSION_DIR
+unset OPENCODE_SESSION_ID OPENCODE_DB OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT
 if [ $harness = claude ]; then
     export CLAUDE_CONFIG_DIR=$run/config DISABLE_AUTOUPDATER=1
     set -- "$@" --strict-mcp-config --no-chrome
@@ -94,6 +98,35 @@ elif [ $harness = pi ]; then
     models=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json
     [ ! -f "$models" ] || install -m 600 "$models" "$run/config/models.json"
     export PI_CODING_AGENT_DIR=$run/config PI_SKIP_VERSION_CHECK=1
+elif [ $harness = opencode ]; then
+    export XDG_CONFIG_HOME=$run/config/config XDG_DATA_HOME=$run/config/data
+    export XDG_STATE_HOME=$run/config/state
+    export OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_CLAUDE_CODE=1
+    mkdir -p "$XDG_CONFIG_HOME/opencode"
+    # The full screen interface has no --model, only a setting.
+    command=$1 model=
+    shift
+    args=()
+    case ${1:-} in
+        run|mini) args=("$@") ;;
+        *)
+            while [ $# -gt 0 ]; do
+                case $1 in
+                    -m|--model) model=${2:?--model needs a value}; shift 2 ;;
+                    --model=*) model=${1#*=}; shift ;;
+                    *) args+=("$1"); shift ;;
+                esac
+            done ;;
+    esac
+    # Otherwise it connects to a server that has the normal configuration.
+    set -- "$command" ${args[@]+"${args[@]}"} --standalone
+    if [ -n "$model" ]; then
+        python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1]}))' "$model" \
+            > "$XDG_CONFIG_HOME/opencode/opencode.json"
+        # OpenCode silently picks another model if this one is not available.
+        "$command" models --standalone 2>/dev/null | grep -qxF -- "${model%%#*}" ||
+            echo "WARNING: OpenCode does not list ${model%%#*}. Check the name and API key, or log in, and check the model shown before starting." >&2
+    fi
 else
     export CODEX_HOME=$run/config
 fi
@@ -102,6 +135,7 @@ fi
     echo "name: $name"
     echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "command: $*"
+    [ -z "${model:-}" ] || echo "model: $model"
     echo "version: $("$1" --version 2>/dev/null | head -1)"
     echo "commit: $(git rev-parse HEAD)"
     echo "prompt_sha256: $(shasum -a 256 PROMPT.md | cut -d' ' -f1)"
@@ -124,6 +158,21 @@ fi
 if [ -n "$archive" ]; then
     # Never keep logins with the results. pi's models.json can hold API keys.
     rm -f "$run/config/auth.json" "$run/config/.credentials.json" "$run/config/models.json"
+    if [ $harness = opencode ]; then
+        rm -f "$XDG_DATA_HOME/opencode/auth.json"
+        python3 - "$XDG_DATA_HOME/opencode/opencode.db" <<'EOF' || die "logins may remain in $run, so it was not archived"
+import os, sqlite3, sys
+if os.path.exists(sys.argv[1]):
+    db = sqlite3.connect(sys.argv[1], isolation_level=None)
+    db.execute("PRAGMA secure_delete=ON")
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for name in tables & {"credential", "account", "account_state", "control_account", "env_secret"}:
+        db.execute(f"DELETE FROM {name}")
+    db.execute("VACUUM")
+    if db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+        sys.exit("the database is still in use")
+EOF
+    fi
     chmod -R a+rX "$run"
     mv "$run" "$archive/"
     run=$archive/$name-$n

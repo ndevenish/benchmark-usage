@@ -46,6 +46,11 @@ def worked(events):
 
 
 def public(model):
+    if isinstance(model, str):
+        # OpenRouter puts the vendor in front.
+        model = re.sub(
+            r"^(?:openai|anthropic|google|deepseek|qwen|moonshotai|meta-llama)/", "", model
+        )
     if isinstance(model, str) and re.fullmatch(
         r"(?:gpt-[0-9]+(?:[.][0-9]+)?o?|o[134]|claude-(?:opus|sonnet|haiku)-[0-9]+(?:-[0-9]+)?|gemini-[0-9.]+|deepseek-[vr][0-9.]+|qwen[0-9.]+(?:-[0-9]+b)?|inkling-[0-9.]+|kimi-k[0-9.]+|llama-[0-9.]+)"
         r"(?:-(?:mini|small|nano|pro|codex|max|astra|flash|preview|latest|[0-9]{2,8})){0,5}",

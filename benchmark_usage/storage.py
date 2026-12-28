@@ -54,16 +54,16 @@ def discover(a):
                 obj = json.loads(root.read_bytes())
                 s = opencode.metadata(obj["info"])
                 candidates.append(
-                    (name, s, lambda s: opencode.read(obj["messages"], s))
+                    (name, s, lambda s: opencode.read_export(obj, s))
                 )
             else:
                 db = opencode.database(root)
-                for row in db.execute("SELECT * FROM session"):
+                for row, read in opencode.sessions(db):
                     candidates.append(
                         (
                             name,
-                            opencode.metadata(dict(row)),
-                            lambda s: opencode.read_db(db, s),
+                            opencode.metadata(row),
+                            lambda s, read=read: read(db, s),
                         )
                     )
         else:

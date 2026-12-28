@@ -42,6 +42,12 @@ DEFAULTS = """\
 ~/.codex/*.sqlite*
 ~/.codex/log
 ~/.pi/agent/sessions
+~/.local/share/opencode/opencode.db*
+~/.local/share/opencode/storage
+~/.local/share/opencode/snapshot
+~/.local/share/opencode/tool-output
+~/.local/share/opencode/log
+~/.local/state/opencode/prompt-history.jsonl
 """
 
 
@@ -170,10 +176,11 @@ def attached(secret):
 
 def idle():
     """An agent that is still running would keep writing to its log."""
-    for name in ("claude", "codex", "pi"):
+    for name in ("claude", "codex", "pi", "opencode"):
         found = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
         if found:
-            raise Problem(f"{name} is running (process {', '.join(found)}). Quit it first.")
+            how = "Quit it and run `opencode service stop`" if name == "opencode" else "Quit it"
+            raise Problem(f"{name} is running (process {', '.join(found)}). {how} first.")
 
 
 def batches(root):

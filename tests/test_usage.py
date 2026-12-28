@@ -210,6 +210,146 @@ class TestUsage(unittest.TestCase):
             self.measure(path, "--parent-includes-agents")["headline"]["value"], 25
         )
 
+    def opencode2(self, sessions, older=()):
+        """A version 2 database: id -> (columns, messages with their parts)."""
+        path = self.tmp / "opencode.db"
+        path.unlink(missing_ok=True)
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        names = "input output reasoning cache_read cache_write".split()
+        db.executescript(
+            "CREATE TABLE session(id,parent_id);CREATE TABLE message(id,session_id,time_created,data);CREATE TABLE part(id,message_id,data);"
+            "CREATE TABLE session_v2(id,parent_id,fork_session_id,directory,version,%s);"
+            "CREATE TABLE session_message(id,session_id,type,seq,data);CREATE TABLE session_part(message_id,ordinal,data);"
+            % ",".join("tokens_" + k for k in names)
+        )
+        for key in older:
+            db.execute("insert into session values(?,null)", (key,))
+        for key, (row, messages) in sessions.items():
+            db.execute(
+                "insert into session_v2 values(?,?,?,?,?,?,?,?,?,?)",
+                (key, row.get("parent"), row.get("fork"), "/w", "2.6.7", *row["totals"]),
+            )
+            for n, (kind, at, data, *parts) in enumerate(messages):
+                data = dict(data, time=dict(data.get("time", {}), created=at))
+                db.execute(
+                    "insert into session_message values(?,?,?,?,?)",
+                    (f"{key}{n}", key, kind, n * 3, json.dumps(data)),
+                )
+                for j, p in enumerate(parts):
+                    db.execute(
+                        "insert into session_part values(?,?,?)",
+                        (f"{key}{n}", j, json.dumps(p)),
+                    )
+        db.commit()
+        return path
+
+    @staticmethod
+    def reply(at, finish="stop", **kw):
+        return dict(
+            model=dict(
+                id="deepseek/deepseek-v4.1-flash", providerID="openrouter", variant="high"
+            ),
+            finish=finish,
+            cost=0.001,
+            time=dict(completed=at),
+            tokens=dict(input=400, output=30, reasoning=20, cache=dict(read=600, write=0)),
+            **kw,
+        )
+
+    def test_opencode2(self):
+        t = 1798473330000
+        tool = dict(
+            type="tool",
+            id="c",
+            name="subagent",
+            state=dict(status="completed", input=dict(prompt="x")),
+            time=dict(created=t + 1500, ran=t + 2000, completed=t + 3000),
+        )
+        # Sending more work to it does not start another one.
+        again = json.loads(json.dumps(dict(tool, id="d")))
+        again["state"]["input"]["sessionID"] = "child"
+        main = [
+            ("user", t, dict(text="[BENCHMARK_START] go")),
+            ("assistant", t + 1000, self.reply(t + 3000, "tool-calls"), tool, again),
+            ("assistant", t + 3000, self.reply(t + 4000)),
+            ("synthetic", t + 6000, dict(text="<background-result>")),
+            ("assistant", t + 6000, self.reply(t + 7000)),
+            ("idle", t + 7001, dict(outcome="succeeded")),
+            ("compaction", t + 9000, dict(self.reply(None), status="completed")),
+            ("idle", t + 9500, dict(outcome="succeeded")),
+            ("user", t + 20000, dict(text="[BENCHMARK_REPORT]")),
+            ("assistant", t + 20000, self.reply(t + 21000)),
+        ]
+        child = [
+            ("user", t + 2000, dict(text="x")),
+            ("assistant", t + 2000, self.reply(t + 6000)),
+            ("idle", t + 6000, dict(outcome="succeeded")),
+        ]
+        # The totals of the main session include the request for a title.
+        path = self.opencode2(
+            dict(
+                main=(dict(totals=[2100, 155, 100, 3000, 0]), main),
+                child=(dict(parent="main", totals=[400, 30, 20, 600, 0]), child),
+            ),
+            older=["main"],
+        )
+        d = self.measure(path, "--harness", "opencode", "--session", "main")
+        self.assertEqual(
+            list(d["tokens"].values()), [2000, 3000, 0, 5000, 150, 100, 250, 5250]
+        )
+        self.assertEqual(d["accounting"]["status"], "complete")
+        self.assertEqual(d["harness_version"], "2.6.7")
+        self.assertEqual(d["model"], "deepseek-v4.1-flash")
+        self.assertEqual(d["reasoning_effort"], "high")
+        self.assertAlmostEqual(d["cost"]["harness_reported"], 0.005)
+        self.assertEqual(d["timing"]["wall_seconds"], 7)
+        self.assertEqual(d["timing"]["active_seconds"], 7)
+        self.assertEqual(d["timing"]["tool_seconds"], 1)
+        a = d["activity"]
+        self.assertEqual(
+            [a[k] for k in ("model_requests", "tool_calls", "context_compactions", "subagents")],
+            [5, 2, 1, 1],
+        )
+
+    def test_opencode2_undo_and_refusal(self):
+        t = 1798473330000
+        messages = [
+            ("user", t, dict(text="[BENCHMARK_START] go")),
+            ("assistant", t, self.reply(t + 1000)),
+            ("user", t + 5000, dict(text="continue")),
+            (
+                "assistant",
+                t + 5000,
+                dict(finish="error", error=dict(type="provider.quota"), time=dict(completed=t + 5500)),
+            ),
+            ("idle", t + 5500, dict(outcome="failed")),
+            ("user", t + 9000, dict(text="[BENCHMARK_REPORT]")),
+        ]
+        for extra, status in ((0, "complete"), (2, "partial")):
+            totals = [400 + 400 * extra, 30, 20, 600 + 600 * extra, 0]
+            path = self.opencode2(dict(main=(dict(totals=totals), messages)))
+            d = self.measure(path, "--harness", "opencode")
+            self.assertEqual(d["accounting"]["status"], status)
+            self.assertEqual(
+                "removed_messages_not_counted" in d["accounting"]["warnings"], bool(extra)
+            )
+            self.assertEqual(d["activity"]["model_requests"], 1)
+            self.assertEqual(d["timing"]["active_seconds"], 1.5)
+
+    def test_opencode2_export(self):
+        t = 1798473330000
+        rows = [
+            dict(id="a", type="user", text="[BENCHMARK_START]", time=dict(created=t)),
+            dict(id="b", type="assistant", content=[], **self.reply(t + 1000)),
+        ]
+        info = dict(id="s", location=dict(directory="/w"), tokens=rows[1]["tokens"])
+        path = self.tmp / "export.json"
+        path.write_text(json.dumps(dict(info=info, messages=rows)))
+        d = self.measure(path, "--cwd", "/w", "--through-session-end")
+        self.assertEqual(d["headline"]["value"], 50)
+        self.assertEqual(d["accounting"]["status"], "complete")
+
     def test_missing(self):
         d = self.measure(
             self.file([{"type": "session_meta", "payload": {}}, self.raw[1]])
