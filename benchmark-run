@@ -9,7 +9,8 @@ usage: benchmark-run [--repo REPO] [--runs DIR] [--archive DIR] [--allow-leftove
 
 Makes a new folder RUNS/NAME-TIME holding a clone of only the main branch and an
 empty Claude Code, Codex, pi or OpenCode configuration, then starts COMMAND in the clone.
-Only pi's models.json is copied in, as it defines any local models.
+Only pi's models, MCP servers, installed packages and compaction settings are
+copied in, so it has the same local models, tools and skills as usual.
 When it exits, usage is measured from the transcript into usage.json.
 
   --repo REPO     repository with PROMPT.md on main (default $BENCHMARK_REPO)
@@ -95,8 +96,22 @@ if [ $harness = claude ]; then
     export CLAUDE_CONFIG_DIR=$run/config DISABLE_AUTOUPDATER=1
     set -- "$@" --strict-mcp-config --no-chrome
 elif [ $harness = pi ]; then
-    models=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/models.json
-    [ ! -f "$models" ] || install -m 600 "$models" "$run/config/models.json"
+    agent=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+    for file in models.json mcp.json; do
+        [ ! -f "$agent/$file" ] || install -m 600 "$agent/$file" "$run/config/$file"
+    done
+    # Installed packages, so that pi does not have to download them again.
+    for folder in git npm; do
+        [ ! -d "$agent/$folder" ] || cp -R "$agent/$folder" "$run/config/$folder"
+    done
+    # Not every setting: sessionDir would put the transcript outside the run.
+    [ ! -f "$agent/settings.json" ] || python3 - "$agent/settings.json" "$run/config/settings.json" <<'EOF'
+import json, sys
+settings = json.load(open(sys.argv[1]))
+kept = {k: settings[k] for k in ("packages", "compaction") if k in settings}
+with open(sys.argv[2], "w") as f:
+    json.dump(kept, f, indent=2)
+EOF
     export PI_CODING_AGENT_DIR=$run/config PI_SKIP_VERSION_CHECK=1
 elif [ $harness = opencode ]; then
     export XDG_CONFIG_HOME=$run/config/config XDG_DATA_HOME=$run/config/data
@@ -156,8 +171,9 @@ if ! benchmark-usage --harness $harness --cwd "$run/work" --through-session-end 
 fi
 
 if [ -n "$archive" ]; then
-    # Never keep logins with the results. pi's models.json can hold API keys.
-    rm -f "$run/config/auth.json" "$run/config/.credentials.json" "$run/config/models.json"
+    # Never keep logins with the results. pi's models.json and mcp.json can hold API keys.
+    rm -f "$run/config/auth.json" "$run/config/.credentials.json" "$run/config/models.json" \
+        "$run/config/mcp.json" "$run/config/mcp-auth.json"
     if [ $harness = opencode ]; then
         rm -f "$XDG_DATA_HOME/opencode/auth.json"
         python3 - "$XDG_DATA_HOME/opencode/opencode.db" <<'EOF' || die "logins may remain in $run, so it was not archived"
