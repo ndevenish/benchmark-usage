@@ -1,9 +1,11 @@
 """Hide earlier benchmark runs from a new one, and bring them back.
 
-usage: benchmark-stash check      list leftovers a new run could read
-       benchmark-stash hide       move them into an encrypted disk image
-       benchmark-stash restore    move them back
-       benchmark-stash list       show what the image holds
+usage: benchmark-stash check [--keep RUN]    list leftovers a new run could read
+       benchmark-stash hide [--keep RUN]     move them into an encrypted disk image
+       benchmark-stash restore [PATH...]     move them back, or only these
+       benchmark-stash list                  show what the image holds
+
+--keep leaves out one run, so that it can be resumed.
 
 Paths come from ~/.config/benchmark-usage/stash-paths, one per line, with ~ and
 wildcards allowed. The image is ~/benchmark-stash.sparseimage.
@@ -60,7 +62,7 @@ def patterns():
     return [s for s in (x.strip() for x in text.splitlines()) if s and s[0] != "#"]
 
 
-def leftovers():
+def leftovers(keep=None):
     """Existing, non-empty listed paths, without any nested inside another."""
     found = set()
     for pattern in patterns():
@@ -73,7 +75,19 @@ def leftovers():
             if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
                 continue
             found.add(path)
-    return sorted(p for p in found if not any(q in found for q in p.parents))
+    found = sorted(p for p in found if not any(q in found for q in p.parents))
+    if keep:
+        keep = Path(os.path.realpath(keep))
+        real = {p: Path(os.path.realpath(p)) for p in found}
+        for path in found:
+            if real[path] in keep.parents:
+                raise Problem(f"cannot keep {keep}, as all of {path} is listed. List {path}/* instead")
+        found = [p for p in found if keep != real[p] and keep not in real[p].parents]
+    return found
+
+
+def absolute(name):
+    return Path(os.path.abspath(os.path.expanduser(name)))
 
 
 def guard(path):
@@ -202,8 +216,8 @@ def size(path):
     return f"{sum(p.stat().st_size for p in files) / 1e6:,.1f} MB"
 
 
-def check():
-    items = leftovers()
+def check(keep=None):
+    items = leftovers(keep)
     for path in items:
         print(f"readable: {path}")
     if mounted():
@@ -216,9 +230,9 @@ def check():
     return 1
 
 
-def hide():
+def hide(keep=None):
     idle()
-    items = leftovers()
+    items = leftovers(keep)
     if not items:
         print("Nothing to hide.")
         return 0
@@ -265,7 +279,7 @@ def hide():
     return 0
 
 
-def restore():
+def restore(*wanted):
     idle()
     if not IMAGE.exists():
         raise Problem(f"there is no {IMAGE}")
@@ -273,13 +287,15 @@ def restore():
         raise Problem(f"{IMAGE} is already open. Eject it first.")
     secret = getpass.getpass("Passphrase: ").encode()
     kept = back = 0
+    missing = set(wanted)
     with attached(secret) as root:
         for batch in batches(root):
             items = index(batch)
             for item in items:
-                if item["restored"]:
-                    continue
                 path, source = Path(item["path"]), batch / item["copy"]
+                if item["restored"] or wanted and path not in wanted:
+                    continue
+                missing.discard(path)
                 if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
                     path.rmdir()
                 if os.path.lexists(path):
@@ -297,7 +313,9 @@ def restore():
                 save(batch, items)
                 back += 1
     print(f"Restored {back} item(s)" + (f", {kept} still in the image" if kept else ""))
-    return 1 if kept else 0
+    for path in sorted(missing):
+        print(f"not hidden in the image: {path}")
+    return 1 if kept or missing else 0
 
 
 def show():
@@ -315,11 +333,16 @@ def show():
 
 def main():
     commands = dict(check=check, hide=hide, restore=restore, list=show)
-    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+    name, args = (sys.argv[1:] or [""])[0], sys.argv[2:]
+    if name in ("check", "hide") and len(args) == 2 and args[0] == "--keep":
+        args = args[1:]
+    elif args and name != "restore" or any(a.startswith("-") for a in args):
+        name = ""
+    if name not in commands:
         print(__doc__)
         return 0 if sys.argv[1:] in (["-h"], ["--help"]) else 2
     try:
-        return commands[sys.argv[1]]()
+        return commands[name](*map(absolute, args))
     except (Problem, OSError, shutil.Error) as e:
         print(f"benchmark-stash: {e}", file=sys.stderr)
         return 1

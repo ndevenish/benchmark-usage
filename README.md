@@ -36,7 +36,17 @@ benchmark-stash hide                              # before the next run
 benchmark-stash restore                           # when all are done
 ```
 
-`uv tool install .` installs all three commands. For a firmer boundary run the agent as a separate macOS user, with an `--archive` folder of mode 1733 owned by you.
+`benchmark-run --resume RUN` opens the session of an earlier run again, with the same configuration and command, and measures all of it when it exits. RUN is the run's folder, or its name in `~/runs`. Give a command after `--` to use other options. Earlier measurements are kept as `before-TIME.usage.json`. API keys given in the environment have to be given again. A run cannot be resumed after its folder has been moved, so not from an `--archive` folder. Other runs must be hidden as usual:
+
+```sh
+benchmark-stash restore ~/runs/RUN                # if it is hidden
+benchmark-stash hide --keep ~/runs/RUN            # if others are not
+benchmark-run --resume RUN
+```
+
+`benchmark-import RUN...` copies the sessions of runs to where the agent normally keeps them, so that they are listed, can be resumed and count towards usage there. The run keeps its own copy for measuring and resuming. Import again after resuming a run to add what is new, except with OpenCode, where the imported session has to be deleted first. A session that was continued in both places is refused. Later runs could read imported sessions, so it warns if `benchmark-stash` would not hide them.
+
+`uv tool install .` installs all four commands. For a firmer boundary run the agent as a separate macOS user, with an `--archive` folder of mode 1733 owned by you.
 
 ## Selection and boundaries
 

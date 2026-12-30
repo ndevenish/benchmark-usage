@@ -2,7 +2,7 @@
 
 Runs made with `benchmark-run` need no reporting prompt. Usage is measured into `usage.json` when the agent exits. Publish later, from a separate session, so that the agent being tested never sees other results.
 
-1. Finish all the runs, then `benchmark-stash restore`.
+1. Finish all the runs, then `benchmark-stash restore`. `benchmark-import RUN...` adds their sessions to your normal history, if you want them there.
 2. Choose the run to publish for each model by a rule set beforehand, such as the median cost.
 3. In the benchmark repository, start a normal session and send the prompt below with RUN and BRANCH filled in. BRANCH is `<model-name>-<effort-level>`.
 

@@ -11,6 +11,7 @@ description = "Offline coding agent session accounting"
 [project.scripts]
 benchmark-usage = "benchmark_usage.__main__:main"
 benchmark-stash = "benchmark_usage.stash:main"
+benchmark-import = "benchmark_usage.history:main"
 
 [tool.setuptools]
 packages = ["benchmark_usage"]

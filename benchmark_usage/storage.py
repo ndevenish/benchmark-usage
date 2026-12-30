@@ -7,6 +7,20 @@ from .common import lines
 JSONL = dict(claude=claude, codex=codex, pi=pi)
 
 
+def storage(env=os.environ):
+    """Where each harness normally keeps its sessions."""
+    return dict(
+        codex=Path(env.get("CODEX_HOME", "~/.codex")) / "sessions",
+        claude=Path(env.get("CLAUDE_CONFIG_DIR", "~/.claude")) / "projects",
+        opencode=Path(env.get("XDG_DATA_HOME", "~/.local/share"))
+        / "opencode/opencode.db",
+        pi=Path(
+            env.get("PI_CODING_AGENT_SESSION_DIR")
+            or Path(env.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "sessions"
+        ),
+    )
+
+
 def discover(a):
     env = os.environ
     ids = {
@@ -28,18 +42,8 @@ def discover(a):
             f = Path(env["PI_SESSION_FILE"])
     if a.root and not h:
         raise ValueError("specify harness with root")
-    roots = dict(
-        codex=Path(env.get("CODEX_HOME", "~/.codex")) / "sessions",
-        claude=Path(env.get("CLAUDE_CONFIG_DIR", "~/.claude")) / "projects",
-        opencode=Path(env.get("XDG_DATA_HOME", "~/.local/share"))
-        / "opencode/opencode.db",
-        pi=Path(
-            env.get("PI_CODING_AGENT_SESSION_DIR")
-            or Path(env.get("PI_CODING_AGENT_DIR", "~/.pi/agent")) / "sessions"
-        ),
-    )
     candidates = []
-    for name, root in roots.items():
+    for name, root in storage().items():
         if h and name != h:
             continue
         root = (f or a.root or root).expanduser()

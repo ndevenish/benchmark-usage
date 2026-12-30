@@ -6,6 +6,8 @@ usage() {
     cat <<'EOF'
 usage: benchmark-run [--repo REPO] [--runs DIR] [--archive DIR] [--allow-leftovers]
                      NAME -- COMMAND [ARGS...]
+       benchmark-run --resume RUN [--archive DIR] [--allow-leftovers]
+                     [-- COMMAND [ARGS...]]
 
 Makes a new folder RUNS/NAME-TIME holding a clone of only the main branch and an
 empty Claude Code, Codex, pi or OpenCode configuration, then starts COMMAND in the clone.
@@ -28,6 +30,12 @@ When it exits, usage is measured from the transcript into usage.json.
 
 In the session: log in if asked, paste the prompt (it is on the clipboard), and
 quit when the work is done. After a usage limit, send only: continue
+
+--resume opens the session of an earlier run again, with the same configuration
+and command, and measures all of it when it exits. RUN is its folder, or the
+name of one in RUNS. Give COMMAND to use other options than before. Hide other
+runs first with benchmark-stash hide --keep RUN. To go on with the task after an
+interruption, send only: continue
 EOF
 }
 
@@ -37,23 +45,53 @@ repo=${BENCHMARK_REPO:-}
 runs=$HOME/runs
 archive=
 leftovers=
+resume=
 tools=$(cd "$(dirname "$(readlink -f "$0")")" && pwd -P)
 while [ $# -gt 0 ]; do
     case $1 in
         --repo) repo=${2:?}; shift 2 ;;
         --runs) runs=${2:?}; shift 2 ;;
         --archive) archive=${2:?}; shift 2 ;;
+        --resume) resume=${2:?}; shift 2 ;;
         --allow-leftovers) leftovers=allow; shift ;;
         -h|--help) usage; exit 0 ;;
+        --) break ;;
         -*) die "unknown option $1" ;;
         *) break ;;
     esac
 done
-[ $# -ge 3 ] && [ "$2" = -- ] || { usage >&2; exit 2; }
-name=$1
-shift 2
-[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || die "NAME may only contain letters, digits, . _ -"
-[ -n "$repo" ] || die "give --repo or set BENCHMARK_REPO"
+if [ -n "$resume" ]; then
+    [ -d "$resume" ] || resume=$runs/$resume
+    [ -f "$resume/run.txt" ] && [ -d "$resume/work" ] && [ -d "$resume/config" ] || die "no run in $resume"
+    run=$(cd "$resume" && pwd -P)
+    runs=$(dirname "$run")
+    if [ $# = 0 ]; then
+        while IFS= read -r -d '' word; do
+            set -- "$@" "$word"
+        done < <(python3 - "$run/run.txt" <<'EOF'
+import shlex, sys
+commands = [x[9:] for x in open(sys.argv[1]) if x.startswith("command: ")]
+print(*shlex.split(commands[-1]), sep="\0", end="\0")
+EOF
+        )
+        [ $# -gt 0 ] || die "no command in $run/run.txt, give one after --"
+        for word in "$@"; do
+            case $(basename "$1"):$word in
+                claude:-p|claude:--print|ghcode:-p|ghcode:--print|pi:-p|pi:--print|codex:exec|opencode:run|opencode:-p|opencode:--prompt)
+                    die "$word would send the first prompt again, give a command after --" ;;
+            esac
+        done
+    else
+        [ "$1" = -- ] && [ $# -ge 2 ] || { usage >&2; exit 2; }
+        shift
+    fi
+else
+    [ $# -ge 3 ] && [ "$2" = -- ] || { usage >&2; exit 2; }
+    name=$1
+    shift 2
+    [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || die "NAME may only contain letters, digits, . _ -"
+    [ -n "$repo" ] || die "give --repo or set BENCHMARK_REPO"
+fi
 [ -z "$archive" ] || [ -d "$archive" ] || die "no archive folder $archive"
 command -v "$1" >/dev/null || die "$1 not found"
 command -v benchmark-usage >/dev/null || die "benchmark-usage not found"
@@ -66,8 +104,9 @@ case $(basename "$1") in
     *) die "COMMAND must be claude, ghcode, codex, pi or opencode" ;;
 esac
 
-if ! "$tools/benchmark-stash" check >&2; then
-    [ -n "$leftovers" ] || die "this run could read the above. Use benchmark-stash hide, or --allow-leftovers."
+if ! "$tools/benchmark-stash" check ${resume:+--keep "$run"} >&2; then
+    [ -n "$leftovers" ] ||
+        die "this run could read the above. Use benchmark-stash hide${resume:+ --keep $run}, or --allow-leftovers."
 fi
 
 mkdir -p "$runs"
@@ -75,43 +114,58 @@ chmod 700 "$runs"
 runs=$(cd "$runs" && pwd -P)
 # A count would start again once earlier runs are hidden, and clash on restore.
 n=$(date +%Y%m%dT%H%M%S)
-others=$(find "$runs" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+others=$(find "$runs" -mindepth 1 -maxdepth 1 ${resume:+! -path "$run"} | wc -l | tr -d ' ')
 [ "$others" = 0 ] || echo "WARNING: $others other item(s) in $runs can be read by this run." >&2
 
-run=$runs/$name-$n
-mkdir "$run" "$run/config"
-# A path would be cloned with hard links; file:// copies only what main needs.
-[ -d "$repo" ] && repo=file://$(cd "$repo" && pwd -P)
-git clone -q --single-branch --no-tags --branch main "$repo" "$run/work"
+if [ -z "$resume" ]; then
+    run=$runs/$name-$n
+    mkdir "$run" "$run/config"
+    # A path would be cloned with hard links; file:// copies only what main needs.
+    [ -d "$repo" ] && repo=file://$(cd "$repo" && pwd -P)
+    git clone -q --single-branch --no-tags --branch main "$repo" "$run/work"
+    cd "$run/work"
+    git remote remove origin
+    rm -rf .git/logs
+    [ "$(git for-each-ref --format='%(refname)')" = refs/heads/main ] || die "clone has more than main"
+    head -1 PROMPT.md | grep -q '^\[BENCHMARK_START\]' || die "PROMPT.md must begin with [BENCHMARK_START]"
+fi
 cd "$run/work"
-git remote remove origin
-rm -rf .git/logs
-[ "$(git for-each-ref --format='%(refname)')" = refs/heads/main ] || die "clone has more than main"
-head -1 PROMPT.md | grep -q '^\[BENCHMARK_START\]' || die "PROMPT.md must begin with [BENCHMARK_START]"
+
+# Add an option, unless a resumed command already has it.
+add() {
+    local word
+    for word in "${args[@]}"; do [ "$word" != "$1" ] || return 0; done
+    args+=("$1")
+}
 
 unset CLAUDECODE CLAUDE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
 unset PI_SESSION_ID PI_SESSION_FILE PI_CODING_AGENT_SESSION_DIR
 unset OPENCODE_SESSION_ID OPENCODE_DB OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT
 if [ $harness = claude ]; then
     export CLAUDE_CONFIG_DIR=$run/config DISABLE_AUTOUPDATER=1
-    set -- "$@" --strict-mcp-config --no-chrome
+    args=("$@")
+    add --strict-mcp-config
+    add --no-chrome
+    set -- "${args[@]}"
 elif [ $harness = pi ]; then
-    agent=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
-    for file in models.json mcp.json; do
-        [ ! -f "$agent/$file" ] || install -m 600 "$agent/$file" "$run/config/$file"
-    done
-    # Installed packages, so that pi does not have to download them again.
-    for folder in git npm; do
-        [ ! -d "$agent/$folder" ] || cp -R "$agent/$folder" "$run/config/$folder"
-    done
-    # Not every setting: sessionDir would put the transcript outside the run.
-    [ ! -f "$agent/settings.json" ] || python3 - "$agent/settings.json" "$run/config/settings.json" <<'EOF'
+    if [ -z "$resume" ]; then
+        agent=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+        for file in models.json mcp.json; do
+            [ ! -f "$agent/$file" ] || install -m 600 "$agent/$file" "$run/config/$file"
+        done
+        # Installed packages, so that pi does not have to download them again.
+        for folder in git npm; do
+            [ ! -d "$agent/$folder" ] || cp -R "$agent/$folder" "$run/config/$folder"
+        done
+        # Not every setting: sessionDir would put the transcript outside the run.
+        [ ! -f "$agent/settings.json" ] || python3 - "$agent/settings.json" "$run/config/settings.json" <<'EOF'
 import json, sys
 settings = json.load(open(sys.argv[1]))
 kept = {k: settings[k] for k in ("packages", "compaction") if k in settings}
 with open(sys.argv[2], "w") as f:
     json.dump(kept, f, indent=2)
 EOF
+    fi
     export PI_CODING_AGENT_DIR=$run/config PI_SKIP_VERSION_CHECK=1
 elif [ $harness = opencode ]; then
     export XDG_CONFIG_HOME=$run/config/config XDG_DATA_HOME=$run/config/data
@@ -121,9 +175,9 @@ elif [ $harness = opencode ]; then
     # The full screen interface has no --model, only a setting.
     command=$1 model=
     shift
-    args=()
+    args=("$command")
     case ${1:-} in
-        run|mini) args=("$@") ;;
+        run|mini) args+=("$@") ;;
         *)
             while [ $# -gt 0 ]; do
                 case $1 in
@@ -134,7 +188,8 @@ elif [ $harness = opencode ]; then
             done ;;
     esac
     # Otherwise it connects to a server that has the normal configuration.
-    set -- "$command" ${args[@]+"${args[@]}"} --standalone
+    add --standalone
+    set -- "${args[@]}"
     if [ -n "$model" ]; then
         python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1]}))' "$model" \
             > "$XDG_CONFIG_HOME/opencode/opencode.json"
@@ -146,17 +201,37 @@ else
     export CODEX_HOME=$run/config
 fi
 
+measure() {
+    benchmark-usage --harness $harness --cwd "$run/work" --through-session-end "$@"
+}
+# It looks for the folder the session was started in, so this also finds a moved run.
+[ -z "$resume" ] || measure >/dev/null ||
+    die "there is no single session to resume for $run/work. Runs cannot be resumed after being moved."
+
 {
-    echo "name: $name"
-    echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo "command: $*"
+    if [ -z "$resume" ]; then
+        echo "name: $name"
+        echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    else
+        echo "resumed: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
+    echo "command: $(python3 -c 'import shlex, sys; print(*map(shlex.quote, sys.argv[1:]))' "$@")"
     [ -z "${model:-}" ] || echo "model: $model"
     echo "version: $("$1" --version 2>/dev/null | head -1)"
-    echo "commit: $(git rev-parse HEAD)"
-    echo "prompt_sha256: $(shasum -a 256 PROMPT.md | cut -d' ' -f1)"
-} > "$run/run.txt"
+    if [ -z "$resume" ]; then
+        echo "commit: $(git rev-parse HEAD)"
+        echo "prompt_sha256: $(shasum -a 256 PROMPT.md | cut -d' ' -f1)"
+    fi
+} >> "$run/run.txt"
 cat "$run/run.txt"
-if command -v pbcopy >/dev/null; then
+if [ -n "$resume" ]; then
+    # Each takes the last session of this folder.
+    if [ $harness = codex ]; then
+        set -- "$1" resume --last "${@:2}"
+    else
+        set -- "$@" --continue
+    fi
+elif command -v pbcopy >/dev/null; then
     pbcopy < PROMPT.md
     echo "The prompt is on the clipboard. Paste it in as the first message."
 fi
@@ -165,8 +240,14 @@ fi
 
 echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$run/run.txt"
 # Outside the clone, so that it is never part of the game.
-if ! benchmark-usage --harness $harness --cwd "$run/work" --through-session-end \
-    --output "$run/usage.json" --audit "$run/usage.audit.json"; then
+rm -f "$run/new.usage.json" "$run/new.usage.audit.json"
+if measure --output "$run/new.usage.json" --audit "$run/new.usage.audit.json"; then
+    for file in usage.json usage.audit.json; do
+        # Keep what was measured before the run was resumed.
+        [ ! -e "$run/$file" ] || mv "$run/$file" "$run/before-$n.$file"
+        mv "$run/new.$file" "$run/$file"
+    done
+else
     echo "WARNING: usage was not measured. The transcript is under $run/config." >&2
 fi
 
@@ -191,6 +272,6 @@ EOF
     fi
     chmod -R a+rX "$run"
     mv "$run" "$archive/"
-    run=$archive/$name-$n
+    run=$archive/$(basename "$run")
 fi
 echo "Run saved in $run"

@@ -40,6 +40,33 @@ class TestStash(unittest.TestCase):
         stash.remove(self.game)
         self.assertEqual(self.check()[0], 0)
 
+    def test_keep(self):
+        for name in ("a", "b"):
+            (self.home / "runs" / name / "work").mkdir(parents=True)
+        self.config.write_text("~/runs/*\n")
+        self.assertEqual(stash.leftovers(self.home / "runs/a"), [self.home / "runs/b"])
+        self.config.write_text("~/runs\n")
+        with self.assertRaises(stash.Problem):
+            stash.leftovers(self.home / "runs/a")
+
+    def test_restore_some(self):
+        image = self.home / "image"
+        batch = image / "1"
+        batch.mkdir(parents=True)
+        paths = [self.home / "runs" / name for name in ("a", "b")]
+        for n in range(2):
+            stash.copy(self.game, batch / str(n))
+        stash.save(batch, [dict(path=str(p), copy=str(n), restored=False) for n, p in enumerate(paths)])
+        with mock.patch.multiple(stash, idle=lambda: None,
+                                 attached=lambda secret: contextlib.nullcontext(image)), \
+                mock.patch("getpass.getpass", return_value=""), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(stash.restore(paths[1], self.home / "other"), 1)
+            self.assertEqual([p.exists() for p in paths], [False, True])
+            self.assertIn(f"not hidden in the image: {self.home / 'other'}", out.getvalue())
+            self.assertEqual(stash.restore(), 0)
+        self.assertEqual(stash.snapshot(paths[0]), stash.snapshot(self.game))
+
     def test_refusals(self):
         (self.home / "link").symlink_to("/etc")
         for entry in ("~", "/etc/hosts", "~/.config", "~/link", "relative"):
